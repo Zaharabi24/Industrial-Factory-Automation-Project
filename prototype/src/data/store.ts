@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { seed, USERS, COMPANIES } from './seed';
 import { nowISO, todayISO } from './calc';
 
-const KEY = 'fap-prototype-v3';
+const KEY = 'fap-prototype-v4';
 const SKEY = 'fap-session-v1';
 
 function load() {

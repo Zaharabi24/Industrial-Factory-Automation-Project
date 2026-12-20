@@ -262,3 +262,13 @@ textarea.inp { min-height: 110px; resize: vertical; font-family: ui-monospace, C
 .shift-box.done { background: var(--g-s); border-color: var(--g-b); } .shift-box.cur { background: var(--a-s); border-color: var(--a-b); }
 
 @media print { .side, .topbar, .page-r, .btn, .toasts, .modal-h .x, .tabs { display: none !important; } .shell { display: block; } .modal-bg { position: static; background: none; } .card { box-shadow: none; } }
+
+/* ============ Indent tracker & yard ============ */
+.seg-prog { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; width: 122px; }
+.seg-prog i { width: 14px; height: 6px; border-radius: 3px; background: #e4e7ec; flex: none; }
+.seg-prog i.on { background: #12b76a; } .seg-prog i.cur { background: #84caff; } .seg-prog i.x { background: #d0d5dd; }
+.seg-prog span { flex-basis: 100%; margin-top: 4px; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+td.age-late { color: var(--r); font-weight: 700; }
+.hold { color: var(--a); font-weight: 700; }
+.btn.ghost { padding: 4px 8px; color: var(--muted); }
+td.item-cell { min-width: 170px; max-width: 240px; }

@@ -9,13 +9,26 @@ export function execute(x: any, a: any, outcome: 'approve' | 'reject') {
   if (!o) return '';
   if (o.kind === 'qcert') {
     const q = x.qcerts.find((y: any) => y.no === o.no);
-    if (outcome === 'approve') { q.status = 'Approved'; q.lines.forEach((l: any) => stockIn(x, l.item, l.received, `GRN ${q.grn} / ${q.no}`, { procurement: 'Local' })); return ` — Stock In posted for ${q.lines.length} line(s)`; }
+    if (outcome === 'approve') {
+      q.status = 'Approved'; q.lines.forEach((l: any) => stockIn(x, l.item, l.received, `GRN ${q.grn} / ${q.no}`, { procurement: 'Local' }));
+      const g = x.grns.find((y: any) => y.no === q.grn); const w = g && x.workOrders.find((y: any) => y.no === g.wo);
+      const ind = w?.agi && (x.agiIndents || []).find((y: any) => y.no === w.agi && y.status === 'Open');
+      let extra = '';
+      if (ind && ind.stage < 5) { const rec = q.lines.reduce((s: number, l: any) => s + l.received, 0); ind.stage = 5; ind.grn = q.grn; ind.received = rec; ind.partial = rec < (ind.ordered || ind.qty); ind.history.push({ stage: 'Received (GRN)', at: new Date().toISOString(), by: me(), ref: `${q.grn} / ${q.no}`, source: 'Store (GRN)', auto: true }); extra = `; ${ind.no} moved to Received (GRN)`; }
+      return ` — Stock In posted for ${q.lines.length} line(s)${extra}`;
+    }
     q.status = 'Rejected'; return ' — received quantity held for return / replacement (not added to stock)';
   }
   if (o.kind === 'heat-release') {
     const h = x.heats.find((y: any) => y.no === o.heat);
     if (outcome === 'approve') { h.status = 'Approved'; h.deviation = a.id; return ` — heat ${h.no} released under deviation`; }
     return ` — heat ${h.no} stays on HOLD`;
+  }
+  if (o.kind === 'yard-release') {
+    const sh = x.lcShipments.find((y: any) => y.ref === o.ref); const dl = sh.deliveries.find((y: any) => y.id === o.id);
+    dl.hold = false;
+    if (outcome === 'approve') { dl.stocked = true; stockIn(x, sh.item, dl.dryMT, `${sh.ref} / ${dl.lighter} (dry, deviation ${a.id})`); return ` — ${dl.dryMT} MT dry released to stock under deviation`; }
+    dl.rejected = true; return ' — delivery rejected, not added to stock';
   }
   if (o.kind === 'req') {
     const q = x.requisitions.find((y: any) => y.no === o.no);

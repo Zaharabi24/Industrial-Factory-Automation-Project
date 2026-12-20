@@ -28,8 +28,9 @@ Review of prototype v0.1 (19 Dec 2026) against the Factory Automation Platform B
 
 | # | Gap | Fix |
 |---|---|---|
-| S-1 | Requisitions went straight to indent with no departmental approval. | Requisition approval (Plant Head) before indent or issue. |
-| S-2 | Stock Out (SRIN) was not linked to approved requisitions. | SRIN can be issued **against an approved requisition** (quantities default from it), or as a direct issue. |
+| S-1 | The platform raised its own requisitions, indents and SCM approvals, although indents are raised and approved in AGI Online Approval. | **v0.3:** requisition / indent / SCM approval screens removed and replaced by the **Indent Tracker**. It tracks AGI indents through Raised → Approved → RFQ → CS → PO/WO → Received (GRN) → Issued → Closed, with age, a stopped-mill link, cancellation and a stage history (manual or automatic). |
+| S-2 | Stock Out (SRIN) was not linked to the procurement trail. | SRIN can be issued **against an AGI indent** at Received (GRN), which moves the indent to Issued. A GRN whose quality certificate is approved moves its indent to Received (GRN). |
+| S-5 | No view of raw-material yard stock, and LC receipts entered stock wet before any QC result. | **Raw Material Yard** tab: opening (00:00), received dry, used by mills/furnaces, other, book stock, safety level and **on hold (QC)**. LC receipts can be held; the Lab & QC Manager releases them at dry weight (wet × (1 − moisture %)). Out-of-spec material needs Plant Head deviation approval. |
 | S-3 | No physical count or stock adjustment, so book stock could never be corrected. | **Physical count** tab: counted qty → variance → reason code → Plant Head approval → adjustment movement. |
 | S-4 | Items could not be created and UOMs could not be maintained. | Item master in Master Data (code, name, UOM, category, safety level, Non-Ferrous class for AIL). |
 
@@ -71,12 +72,12 @@ Review of prototype v0.1 (19 Dec 2026) against the Factory Automation Platform B
 | Stages | Received qty, outputs, losses (PH / supervisors) | Received ≤ released; balance; yield; billet weight ±5% | Stage records, FG lots | — |
 | Mill / packing tests, chemistry | Test values (Lab) | Spec check; shift / 24 h averages; alerts | Reports, SQC charts | Spec change: Lab → PH |
 | Recipe | Mix %, product, mills (Lab) | Σ = 100% | Active recipe version | Lab → PH |
-| Requisition | Dept, requester, items, qty (any role) | Items from master | Requisition | Plant Head |
-| Indent | Approved requisition lines (Store) | Qty ≤ open requisition | Indent | SCM decision (recorded) |
-| Work order | WO no., supplier, qty (Store) | Qty ≤ approved indent | WO | — |
+| Indent tracking | AGI indent no., raised date, dept, item (optional store item), qty, unit, needed-for breakdown / purpose (Store) | Unique AGI no.; stage dates in order; manual stages marked | Tracker, age, stopped-mill alerts, history | Raised and approved in AGI Online Approval |
+| Work order | At the PO/WO stage: WO no., supplier, ordered qty, store item (Store) | Qty ≤ indent qty | WO (enables GRN) | — |
+| Raw material yard | Auto from movements; QC release: moisture %, result (Lab) | Dry = wet × (1 − m); spec max moisture | Yard book stock, on-hold list | Out of spec: Plant Head deviation |
 | GRN | Challan, received qty (Store) | Over-receipt ≤ 5% | GRN + quality certificate | Lab → Plant Head → Stock In |
 | LC shipment | Pre-arrival, deliveries, received qty, weight (Store) | Differences; tolerance 0.5%; weighbridge ticket link | Stock In at verified weight | — |
-| Stock Out (SRIN) | Requisition (optional), items, qty, receiver (Store) | Issued ≤ required ≤ stock | SRIN print, stock reduced | Requisition approval upstream |
+| Stock Out (SRIN) | AGI indent (optional), items, qty, receiver (Store) | Issued ≤ required ≤ stock | SRIN print, stock reduced, indent → Issued | — |
 | Physical count | Item, counted qty, reason (Store) | Variance = count − book | Adjustment | Plant Head |
 | Safety stock | Level per item (Store) | Normal / Reached / Below | Status, alerts | — |
 | Gate entry | Vehicle, driver, mobile, party, purpose, class, delivery, empty weight (optional) (Security) | Vehicle not already inside | Entry token | — |

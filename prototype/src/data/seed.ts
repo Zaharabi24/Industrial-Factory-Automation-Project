@@ -29,6 +29,18 @@ export const COMPANIES = {
   AIL: { code: 'AIL', name: 'Anwar Ispat Ltd.', short: 'Anwar Ispat', site: 'Kunia Pachor, Targach, Gazipur', color: '#00807F', packs: ['steel'] },
 };
 
+
+// AGI indent with a stage history: stages = list of [stage, dayOffset, ref?]
+const STG = ['Raised', 'Approved', 'RFQ', 'CS', 'PO/WO issued', 'Received (GRN)', 'Issued', 'Closed'];
+const SRC: Record<string, string> = { Raised: 'AGI Online Approval', Approved: 'AGI Online Approval', RFQ: 'SCM', CS: 'SCM', 'PO/WO issued': 'SCM', 'Received (GRN)': 'Store (GRN)', Issued: 'Store (SRIN)', Closed: 'Store' };
+function agi(no: string, raisedOff: number, dept: string, item: string, qty: number, unit: string, forWhat: { link?: string; purpose?: string }, steps: [string, number, string?][], extra: any = {}) {
+  const history = [['Raised', raisedOff] as [string, number, string?], ...steps].map(([st, off, ref]) => ({ stage: st, at: at(10, 0, off), by: st === 'Raised' || ['Approved', 'RFQ', 'CS', 'PO/WO issued'].includes(st) ? SRC[st] : 'Store In-charge', ref: ref || '', source: SRC[st], auto: true }));
+  const last = history[history.length - 1].stage;
+  const stage = STG.indexOf(last);
+  const issued = history.find((h) => h.stage === 'Issued');
+  return { no, raised: dayISO(raisedOff), dept, item, qty, unit, link: forWhat.link || null, purpose: forWhat.purpose || '', stage, status: last === 'Closed' ? 'Closed' : 'Open', closedAt: last === 'Closed' ? history[history.length - 1].at : undefined, issuedAt: issued?.at, history, ...extra };
+}
+
 const mv = (item: string, qty: number, type: string, ref: string, date = dayISO(-30), extra = {}) => ({ id: Math.random().toString(36).slice(2, 9), item, qty, type, ref, date, ...extra });
 
 function common(code: 'ACL' | 'AIL') {
@@ -38,7 +50,7 @@ function common(code: 'ACL' | 'AIL') {
       ? ['Production', 'Mechanical', 'Electrical', 'Lab & QC', 'Distribution', 'Transport', 'Admin', 'Power', 'Civil', 'Store']
       : ['Melting (SMS)', 'Rolling Mill', 'Mechanical', 'Electrical', 'Lab & QC', 'Transport', 'Admin', 'Store', 'Logistics'],
     approvals: [] as any[],
-    requisitions: [] as any[], indents: [] as any[], workOrders: [] as any[], grns: [] as any[], qcerts: [] as any[],
+    agiIndents: [] as any[], workOrders: [] as any[], grns: [] as any[], qcerts: [] as any[],
     lcShipments: [] as any[], srins: [] as any[], trips: [] as any[],
     audit: [] as any[], counts: [] as any[], shifts: {} as any, tickets: [] as any[], alerts: [] as any[],
   };
@@ -176,20 +188,28 @@ function seedACL() {
   c.trips.push({ id: 'ACL-TKN-4', token: 'ACL-TKN-' + dayISO(0).slice(2).replace(/-/g, '') + '-0042', vehicle: 'DM-TA-15-3310', driver: 'Rubel', mobile: '01719-554433', party: 'Meghna Transport Agency', purpose: 'Raw material delivery', direction: 'In', entry: at(10, 5), stage: 'Gross weighed', gross: 31.62, grossAt: at(10, 12), tare: null, cls: 'Hire Vehicle', delivery: 'Bulk', so: [], ghat: '', bags: 0, nf: [], fgLines: [], weighReason: 'Weighbridge indicator' });
   c.tickets = [{ no: 'ACL-WB-5001', at: at(10, 12), trip: 'ACL-TKN-4', token: 'ACL-TKN-' + dayISO(0).slice(2).replace(/-/g, '') + '-0042', vehicle: 'DM-TA-15-3310', kind: 'gross', weight: 31.62, net: null, mode: 'Weighbridge indicator', by: 'Gate Desk ACL' }];
   // Store chain samples
-  c.requisitions = [
-    { no: 'ACL-REQ-26-0412', dept: 'Mechanical', by: 'AGM Mechanical', date: dayISO(-12), lines: [{ item: '41020', qty: 4 }], status: 'Indented' },
-    { no: 'ACL-REQ-26-0419', dept: 'Electrical', by: 'Electrical In-charge', date: dayISO(-2), lines: [{ item: '52310', qty: 60 }], status: 'Pending approval' },
-    { no: 'ACL-REQ-26-0421', dept: 'Distribution', by: 'Distribution In-charge', date: dayISO(-1), lines: [{ item: '6459', qty: 20000 }], status: 'Approved' },
+  c.agiIndents = [
+    agi('AGI-IND-26-11874', 0, 'Electrical', 'ID fan motor rewinding (315 kW)', 1, 'job', { link: 'DT-M2-1' }, [['Approved', 0, 'AGI approval 4471'], ['RFQ', 0], ['CS', 0, 'CS-26-0912']]),
+    agi('AGI-IND-26-11873', 0, 'Mechanical', 'Bucket elevator chain link 160 mm', 24, 'pcs', { link: 'DT-M1-1' }, [['Approved', 0], ['RFQ', 0], ['CS', 0], ['PO/WO issued', 0, 'WO 26/731'], ['Received (GRN)', 0, 'RN # 26/1702'], ['Issued', 0, 'SRIN 20531'], ['Closed', 0]]),
+    agi('AGI-IND-26-11861', -3, 'Mechanical', 'Bearing 22228 CCK/W33', 4, 'Pcs', { purpose: 'Mill-1 spare' }, [['Approved', -2], ['RFQ', -2], ['CS', -1], ['PO/WO issued', -1, 'WO 26/701 · H.Mill Machineries']], { itemCode: '41020', wo: '26/701', supplier: 'H.Mill Machineries', ordered: 4 }),
+    agi('AGI-IND-26-11790', -6, 'Packing', 'Packer spout rubber', 40, 'pcs', { purpose: 'Routine' }, [['Approved', -6], ['RFQ', -5], ['CS', -4], ['PO/WO issued', -3], ['Received (GRN)', -1], ['Issued', 0], ['Closed', 0]]),
+    agi('AGI-IND-26-11655', -14, 'Mechanical', 'Return-belt idler stud bolt M36', 60, 'pcs', { purpose: 'RB jam — repeat failure' }, [['Approved', -13], ['RFQ', -11], ['CS', -9], ['PO/WO issued', -7, 'WO 26/688'], ['Received (GRN)', -1, 'RN # 26/1688']], { ordered: 60, received: 60 }),
+    agi('AGI-IND-26-11502', -20, 'Lab & QC', 'Blaine apparatus mercury & cell', 1, 'set', { purpose: 'Calibration' }, [['Approved', -19], ['RFQ', -16], ['CS', -12], ['PO/WO issued', -9], ['Received (GRN)', -2, 'RN # 26/1679']], { ordered: 1, received: 1 }),
+    agi('AGI-IND-26-11320', -28, 'Electrical', 'Cable lug 240 sq mm', 100, 'pcs', { purpose: 'Stock' }, [['Approved', -27], ['RFQ', -25], ['CS', -23], ['PO/WO issued', -21], ['Received (GRN)', -17], ['Issued', -16], ['Closed', -16]]),
+    agi('AGI-IND-26-11411', -24, 'Production', 'Grinding media 25 mm (Mill-1)', 3, 'MT', { purpose: 'Charge top-up' }, [['Approved', -22], ['RFQ', -18, 'RFQ-26-0377']]),
   ];
-  c.indents = [{ no: 'ACL-IND-26-0388', req: 'ACL-REQ-26-0412', date: dayISO(-11), lines: [{ item: '41020', qty: 4 }], status: 'Approved', approvals: [{ by: 'SCM signatory', status: 'Approved', date: dayISO(-6), remarks: 'Urgent — mill spare' }] }];
-  c.workOrders = [{ no: '26/701', indent: 'ACL-IND-26-0388', supplier: 'H.Mill Machineries', date: dayISO(-4), lines: [{ item: '41020', qty: 4, received: 0 }], status: 'Open' }];
+  c.workOrders = [{ no: '26/701', agi: 'AGI-IND-26-11861', supplier: 'H.Mill Machineries', date: dayISO(-4), lines: [{ item: '41020', qty: 4, received: 0 }], status: 'Open' }];
   c.lcShipments = [
     { ref: 'LC-296026020701', item: '6841', captain: 'Capt. Wang Lei', vessel: 'MV Sagor-3', expectedMT: 8000, details: 'Clinker from Thailand; B/L 8,000 MT', stage: 'Unloading', deliveries: [
-      { id: 'L1', lighter: 'MV Al-Madina', port: 'Chattogram outer anchorage', expected: 2000, received: 1985, weight: 1979.4, date: dayISO(-2), stocked: true },
+      { id: 'L1', lighter: 'MV Al-Madina', port: 'Chattogram outer anchorage', expected: 2200, received: 2210, weight: 2197.9, date: dayISO(0), stocked: true },
       { id: 'L2', lighter: 'MV Rupsha-7', port: 'Chattogram outer anchorage', expected: 2000, received: null, weight: null, date: null, stocked: false },
     ] },
   ];
-  c.movements.push(mv('6841', 1979.4, 'Stock In', 'LC-296026020701 / MV Al-Madina', dayISO(-2)));
+  c.movements.push(mv('6841', 2197.9, 'Stock In', 'LC-296026020701 / MV Al-Madina (verified weight)', dayISO(0)));
+  c.lcShipments.push({ ref: 'LC-296026020632', item: '6846', captain: 'Capt. Liu Yang', vessel: 'MV Ares', expectedMT: 8000, details: 'Granulated B.F. slag from China (via Cemcoa); B/L 8,000 MT', stage: 'Unloading', deliveries: [
+    { id: 'S1', lighter: 'MV Padma-2', port: 'Chattogram outer anchorage', expected: 2350, received: 2350, weight: 2350, date: dayISO(0), stocked: false, hold: true },
+    { id: 'S2', lighter: 'MV Kirtonkhola-5', port: 'Chattogram outer anchorage', expected: 2000, received: null, weight: null, date: null, stocked: false },
+  ] });
   c.srins = [{ no: '20528', dept: 'Distribution', date: dayISO(-1), lines: [{ item: '6460', req: 1200, issued: 1200, section: 'Export loading', remarks: 'Muhuri Fishing' }], signoff: { prepared: 'Store', authorized: 'Plant Head', issued: 'Store', received: 'Debabrata Datta', kardex: 'Store' } }];
   c.movements.push(mv('6460', -1200, 'Stock Out', 'SRIN 20528', dayISO(-1)));
   c.machines = [
@@ -209,7 +229,6 @@ function seedACL() {
     { id: 'AP-1', type: 'QC deviation', ref: 'LC-296026020701 / MV Al-Madina', title: 'Accept clinker lighter at C₃S 55.8% (min 57%)', raisedBy: 'R. Karim', raisedRole: 'Lab & QC Manager', date: at(7, 30), steps: [{ role: 'Lab & QC Manager', status: 'Approved', by: 'R. Karim (self-raised → not allowed)' }], chain: ['Plant Head'], status: 'Pending' },
   ];
   c.approvals[0].steps = [];
-  c.approvals.unshift({ id: 'AP-2', type: 'Requisition', ref: 'ACL-REQ-26-0419', title: 'Electrical: ID Fan Motor Winding Wire 1.6 mm — 60 KG', raisedBy: 'Electrical In-charge', raisedRole: 'Department', date: at(10, 15, -2), steps: [], chain: ['Plant Head'], status: 'Pending', onApprove: { kind: 'req', no: 'ACL-REQ-26-0419' } });
   c.parties = ['Rahman Traders', 'Mollah Enterprise', 'Anwar Cement Sheet Ltd.', 'Depot-05 Cumilla', 'Shapla Builders', 'H.Mill Machineries', 'Meghna Transport Agency'];
   return c;
 }
@@ -307,8 +326,12 @@ function seedAIL() {
     { id: 'MP1', machine: 'RM-1', date: dayISO(-1), planned: 22, idle: 1.5, idleUnit: 'Hours', downtime: 2, actual: 760, good: 742 },
     { id: 'MP2', machine: 'FUR-20-A', date: dayISO(-1), planned: 24, idle: 0, idleUnit: 'Hours', downtime: 1, actual: 162, good: 158 },
   ];
-  c.requisitions = [{ no: 'AIL-REQ-26-0210', dept: 'Melting (SMS)', by: 'SMS In-charge', date: dayISO(-3), lines: [{ item: '5402', qty: 600 }], status: 'Pending approval' }];
-  c.approvals = [{ id: 'AP-1', type: 'Requisition', ref: 'AIL-REQ-26-0210', title: 'Melting (SMS): Fire Bricks (Standard) — 600 pcs', raisedBy: 'SMS In-charge', raisedRole: 'Department', date: at(11, 0, -3), steps: [], chain: ['Plant Head'], status: 'Pending', onApprove: { kind: 'req', no: 'AIL-REQ-26-0210' } }];
+  c.agiIndents = [
+    agi('AGI-IND-26-20411', -9, 'Melting (SMS)', 'Fire bricks (standard) 230x115x75 mm', 600, 'pcs', { link: 'FUR-20-F' }, [['Approved', -8], ['RFQ', -6], ['CS', -3, 'CS-26-1180']], { itemCode: '5402' }),
+    agi('AGI-IND-26-20398', -15, 'Rolling Mill', 'Roughing stand bearing 22230', 4, 'pcs', { link: 'RM-1' }, [['Approved', -14], ['RFQ', -12], ['CS', -10], ['PO/WO issued', -6, 'WO 26/402']]),
+    agi('AGI-IND-26-20377', -25, 'Electrical', 'Sensor 460551/110132', 2, 'Nos', { purpose: 'CCM level control' }, [['Approved', -24], ['RFQ', -22], ['CS', -20], ['PO/WO issued', -18, 'PO F26/1237 · Banglamark'], ['Received (GRN)', -13, 'Challan MRK/SPQ/SENB/2026/86'], ['Issued', -13], ['Closed', -12]]),
+    agi('AGI-IND-26-20430', -2, 'Mechanical', 'Slide gate plate 30 mm', 12, 'pcs', { link: 'CCM-1' }, [['Approved', -1]], { itemCode: '9982' }),
+  ];
   c.parties = ['Bashundhara Builders', 'Metro Scrap Traders', 'Gazipur Transport Line', 'Banglamark Corporation'];
   c.dailyTargetMT = 80;
   return c;
