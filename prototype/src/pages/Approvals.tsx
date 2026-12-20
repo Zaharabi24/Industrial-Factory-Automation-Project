@@ -3,7 +3,8 @@ import { useDB, act, user, stockIn, itemOf } from '../data/store';
 import { hm, dmy, todayISO } from '../data/calc';
 import { Page, Card, Btn, Badge, Tabs, Inp, attempt } from '../ui';
 
-function execute(x: any, a: any, outcome: 'approve' | 'reject') {
+const me = () => user()?.name || 'System';
+export function execute(x: any, a: any, outcome: 'approve' | 'reject') {
   const o = a.onApprove;
   if (!o) return '';
   if (o.kind === 'qcert') {
@@ -15,6 +16,47 @@ function execute(x: any, a: any, outcome: 'approve' | 'reject') {
     const h = x.heats.find((y: any) => y.no === o.heat);
     if (outcome === 'approve') { h.status = 'Approved'; h.deviation = a.id; return ` — heat ${h.no} released under deviation`; }
     return ` — heat ${h.no} stays on HOLD`;
+  }
+  if (o.kind === 'req') {
+    const q = x.requisitions.find((y: any) => y.no === o.no);
+    q.status = outcome === 'approve' ? 'Approved' : 'Rejected';
+    return outcome === 'approve' ? ` — requisition ${q.no} can now be indented or issued` : ` — requisition ${q.no} closed`;
+  }
+  if (o.kind === 'stock-adjust') {
+    const k = x.counts.find((y: any) => y.id === o.id);
+    k.status = outcome === 'approve' ? 'Approved' : 'Rejected';
+    if (outcome === 'approve' && k.variance !== 0) { x.movements.push({ id: Math.random().toString(36).slice(2, 9), item: k.item, qty: k.variance, type: 'Adjustment', ref: `Physical count ${k.id} (${k.reason})`, date: todayISO() }); return ` — adjustment of ${k.variance} posted`; }
+    return outcome === 'approve' ? ' — no variance to post' : ' — book stock unchanged';
+  }
+  if (o.kind === 'recipe') {
+    const r = x.recipes.find((y: any) => y.id === o.id);
+    if (outcome === 'approve') {
+      x.recipes.forEach((y: any) => { if (y !== r && y.product === r.product && y.status === 'Active' && y.mills.some((m: string) => r.mills.includes(m))) y.status = 'Retired'; });
+      r.status = 'Active'; r.from = todayISO(); return ` — ${r.id} active; previous version retired`;
+    }
+    r.status = 'Rejected'; return ` — ${r.id} rejected`;
+  }
+  if (o.kind === 'cement-spec') {
+    if (outcome === 'approve') { const old = x.cementSpec[o.param]; x.cementSpec[o.param] = o.value; return ` — ${o.param} limits ${old.join('–')} → ${o.value.join('–')}`; }
+    return ' — specification unchanged';
+  }
+  if (o.kind === 'day-close') {
+    if (outcome === 'approve') { x.dayClose = x.dayClose || {}; x.dayClose[o.date] = { by: me(), at: new Date().toISOString() }; x.daySubmit[o.date].status = 'Approved'; return ` — day ${o.date} closed and locked`; }
+    x.daySubmit[o.date].status = 'Returned'; return ' — day returned to CCR';
+  }
+  if (o.kind === 'day-reopen') {
+    if (outcome === 'approve') { delete x.dayClose[o.date]; if (x.daySubmit?.[o.date]) x.daySubmit[o.date].status = 'Re-opened'; x.dayRevisions = x.dayRevisions || {}; x.dayRevisions[o.date] = (x.dayRevisions[o.date] || 0) + 1; return ` — day ${o.date} re-opened (revision ${x.dayRevisions[o.date]})`; }
+    return ' — day stays locked';
+  }
+  if (o.kind === 'gate-override') {
+    const t = x.trips.find((y: any) => y.id === o.trip);
+    if (outcome === 'approve') { t.overrideApproved = true; return ` — ${t.vehicle} may leave without DN`; }
+    return ` — ${t.vehicle} stays inside`;
+  }
+  if (o.kind === 'vendor') {
+    const v = x.vendors.find((y: any) => y.id === o.id);
+    v.status = outcome === 'approve' ? 'Enlisted' : 'Rejected';
+    return ` — ${v.name} ${v.status.toLowerCase()}`;
   }
   if (o.kind === 'weight-variance') {
     const t = x.trips.find((y: any) => y.id === o.trip);

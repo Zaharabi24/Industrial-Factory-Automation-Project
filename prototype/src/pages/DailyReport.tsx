@@ -3,8 +3,9 @@ import { useDB, act, stockOf, user } from '../data/store';
 import { productionToday, millTotal, consumptionToday, dispatchToday, downtimeToday, downtimeHours, silos, FEEDER_ITEM, runMT } from '../data/derive';
 import { localDay, fmt, PRODUCTS, PRODUCT_LABEL, FEEDERS, STD_RATE, todayISO, dmy, nowISO, hm } from '../data/calc';
 import { Page, Card, Badge, Btn, Sel, attempt } from '../ui';
+import DayControl from './DayControl';
 
-export default function DailyReport({ code, canEdit }: any) {
+export default function DailyReport({ code, canEdit, role }: any) {
   const db = useDB();
   const c = db.companies[code];
   const today = todayISO();
@@ -24,12 +25,12 @@ export default function DailyReport({ code, canEdit }: any) {
           {live && !closed ? <Badge tone="a">Live — day not closed</Badge> : <Badge tone="g">Closed & locked</Badge>}
         </div>
       </Card>
-      {live ? <Live c={c} closed={closed} canEdit={canEdit} /> : <Past h={c.history.find((x: any) => x.date === day)} />}
+      {live ? <Live c={c} closed={closed} canEdit={canEdit} role={role} /> : <Past h={c.history.find((x: any) => x.date === day)} />}
     </Page>
   );
 }
 
-function Live({ c, closed, canEdit }: any) {
+function Live({ c, closed, canEdit, role }: any) {
   const prod = productionToday(c);
   const today = todayISO();
   const planBy: Record<string, number> = {};
@@ -80,13 +81,8 @@ function Live({ c, closed, canEdit }: any) {
           <table className="t"><thead><tr><th>Mill</th><th>From</th><th>To</th><th className="n">h</th><th>Category</th><th>Reason</th><th>Detail</th></tr></thead>
             <tbody>{dts.map((d: any) => <tr key={d.id}><td>{d.mill}</td><td>{hm(d.from)}</td><td>{d.to ? hm(d.to) : <Badge tone="a">open</Badge>}</td><td className="n">{fmt(downtimeHours(d))}</td><td>{d.category}</td><td>{d.reason}</td><td>{d.detail}</td></tr>)}</tbody></table>
         </Card>
-        <Card title="5. Approval">
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            {chain.map((s, i) => { const done = approvals.find((a: any) => a.step === s); return <span key={s} className="chip">{s}: {done ? '✔ approved' : 'pending'}</span>; })}
-            <div style={{ flex: 1 }} />
-            {closed ? <span className="muted" style={{ fontSize: 13 }}>Closed by {closed.by} at {hm(closed.at)}. Re-opening needs a reason and approval.</span>
-              : canEdit ? <Btn onClick={approve}>Approve & close day</Btn> : <span className="muted" style={{ fontSize: 13 }}>Waiting for the Plant Head.</span>}
-          </div>
+        <Card title="5. Shift close and approval">
+          <DayControl c={c} role={role} />
         </Card>
       </div>
     </>

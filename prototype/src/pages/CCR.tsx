@@ -3,10 +3,11 @@ import { useDB, act, stockOut } from '../data/store';
 import { runMT, runEstimate, runFeederMT, downtimeHours, FEEDER_ITEM, isToday } from '../data/derive';
 import { fmt, hm, shiftOf, STD_RATE, FEEDERS, PRODUCTS, PRODUCT_LABEL, nowISO, hoursBetween, todayISO } from '../data/calc';
 import { Page, Card, Btn, Badge, Modal, Field, Inp, Sel, attempt, ViewOnly, Tile, num } from '../ui';
+import DayControl from './DayControl';
 
 const TOL = 1.5; // percentage points
 
-export default function CCR({ code, canEdit }: any) {
+export default function CCR({ code, canEdit, role }: any) {
   const db = useDB();
   const c = db.companies[code];
   const [start, setStart] = useState(false);
@@ -39,6 +40,9 @@ export default function CCR({ code, canEdit }: any) {
             sub={stop ? `Stopped — ${stop.reason} since ${hm(stop.from)}` : open ? `Running ${PRODUCT_LABEL[open.product]} · ${open.recipe} · since ${hm(open.start)} · std ${STD_RATE[m.code][open.product]} MT/h` : 'Idle — no open run'} />;
         })}
       </div>
+      <Card title="Shift log and day close" className="mb">
+        <DayControl c={c} role={role} />
+      </Card>
       <Card title="Product runs today">
         <table className="t"><thead><tr><th>Run</th><th>Shift</th><th>Mill</th><th>Product</th><th>Silo</th><th>Time</th><th className="n">Run h</th><th className="n">Measured MT</th><th className="n">Estimate (h × rate)</th><th className="n">Diff</th><th>Mix vs recipe</th><th>Status</th><th /></tr></thead>
           <tbody>{runs.map((r: any) => { const mt = runMT(r), est = runEstimate(r), md = mixDev(r); return (

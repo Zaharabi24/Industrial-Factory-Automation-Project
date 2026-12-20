@@ -10,6 +10,20 @@ const COLS: Record<string, string[]> = {
   ACL: ['Entry', 'Tare weighed', 'Loading', 'Loaded', 'Gross weighed', 'DN issued', 'Gate-out'],
   AIL: ['Entry', 'Tare weighed', 'Items recorded', 'Gross weighed', 'Documents issued', 'Gate-out'],
 };
+const IN_COLS = ['Entry', 'Gross weighed', 'Empty weighed', 'Gate-out'];
+const IN_LABEL: Record<string, string> = { Entry: 'Entry', 'Gross weighed': 'Loaded weighed · unloading', 'Empty weighed': 'Empty weighed · receipt', 'Gate-out': 'Gate-out' };
+export const INBOUND = ['Raw material delivery', 'Spares delivery', 'Scrap delivery'];
+const isIn = (t: any) => t.direction === 'In';
+const PURPOSES: Record<string, string[]> = { ACL: ['Cement loading', 'Bulk loading', 'Raw material delivery', 'Spares delivery'], AIL: ['Non-Ferrous dispatch', 'Finished goods dispatch', 'Scrap delivery', 'Spares delivery'] };
+
+// next weighment a trip needs: outbound = empty then loaded; inbound = loaded then empty
+export function nextScale(t: any, code: string) {
+  if (t.gateOut) return null;
+  if (isIn(t)) return t.stage === 'Entry' ? 'gross' : t.stage === 'Gross weighed' ? 'tare' : null;
+  if (t.stage === 'Entry') return 'tare';
+  if (t.stage === (code === 'ACL' ? 'Loaded' : 'Items recorded')) return 'gross';
+  return null;
+}
 
 export default function Logistics({ code, role }: any) {
   const db = useDB();
@@ -19,66 +33,129 @@ export default function Logistics({ code, role }: any) {
   const close = () => setM(null);
   const isSec = role === SEC, isLog = role === LOG;
   const trips = c.trips.filter((t: any) => t.stage !== 'Gate-out' || localDay(t.gateOut || '') === todayISO());
+  const out = trips.filter((t: any) => !isIn(t)), inb = trips.filter(isIn);
+  const card = (t: any) => (
+    <div className="kcard" key={t.id}>
+      <div className="kcard-h"><b>{t.vehicle}</b><span className="muted">{hm(t.entry)}</span></div>
+      <div className="meta">{t.token} · {t.cls}<br />{t.party} · {isIn(t) ? t.purpose : t.delivery}{t.ghat ? ` · ${t.ghat}` : ''}
+        {(t.tare != null || t.gross != null) && <><br /><span className="wt">{t.tare != null ? `Empty ${t.tare} t` : 'Empty —'} · {t.gross != null ? `Loaded ${t.gross} t` : 'Loaded —'}{t.tare != null && t.gross != null ? ` · Net ${fmt(t.gross - t.tare, 3)} t` : ''}</span></>}
+        {t.bags ? <><br />{t.bags} bags ({fmt(t.bags / 20, 1)} MT){t.burst ? ` · ${t.burst} burst` : ''}</> : null}{t.delivery === 'Bulk' && t.bulkMT && !isIn(t) ? <><br />Bulk {t.bulkMT} MT</> : null}
+        {t.ls ? <><br />LS {t.ls}</> : null}{t.dn ? <><br />DN {t.dn}</> : null}{t.receiptRef ? <><br />Receipt {t.receiptRef}</> : null}
+        {t.blocked ? <><br /><span className="danger">{t.blocked}</span></> : null}{t.overrideApproved && !t.gateOut ? <><br /><span className="ok">Gate override approved</span></> : null}</div>
+      <TripActions t={t} c={c} code={code} isSec={isSec} isLog={isLog} setM={setM} close={close} />
+    </div>
+  );
   return (
     <Page title={`Logistics & Distribution — ${code === 'ACL' ? 'Cement' : 'Ispat'}`}
-      sub={code === 'ACL' ? 'Entry token → empty scaling → Sales Order & Loading Slip → loading at Ghat → loaded scaling (net weight) → Delivery Note → gate-out'
-        : 'Entry token → empty scaling → Non-Ferrous / FG item recording → loaded scaling → net weight → Scaling Copies, DN, VAT Copy, MTC → gate-out'}
-      right={isSec && <Btn onClick={() => setM(<EntryForm c={c} code={code} onClose={close} />)}>+ Vehicle at gate (Entry Token)</Btn>}>
-      {role === 'Plant Head' || role === 'Store Manager' ? <div className="viewonly">View only for your role.</div> : null}
-      <Tabs tabs={['Trips', 'Delivery register', 'Sales orders', 'Vendors', 'Vehicles']} value={tab} onChange={setTab} />
+      sub={code === 'ACL' ? 'Entry token → empty scale → Sales Order & Loading Slip → loading at Ghat → loaded scale (net weight) → Delivery Note → gate-out'
+        : 'Entry token → empty scale → Non-Ferrous / FG item recording → loaded scale → net weight → Scaling Copies, DN, VAT Copy, MTC → gate-out'}
+      right={isSec && <><Btn kind="s" onClick={() => setTab('Weighbridge')}>Weighbridge</Btn><Btn onClick={() => setM(<EntryForm c={c} code={code} onClose={close} />)}>+ Vehicle at gate (Entry Token)</Btn></>}>
+      {!isSec && !isLog ? <div className="viewonly">View only for your role.</div> : null}
+      <Tabs tabs={['Trips', 'Weighbridge', 'Delivery register', 'Sales orders', 'Vendors', 'Vehicles']} value={tab} onChange={setTab} />
       {tab === 'Trips' && (
-        <div className="kanban">
-          {COLS[code].map((col) => {
-            const items = trips.filter((t: any) => t.stage === col);
-            return (
-              <div className="kcol" key={col}><h4>{col}<span>{items.length}</span></h4>
-                {items.map((t: any) => (
-                  <div className="kcard" key={t.id}>
-                    <b>{t.vehicle}</b>
-                    <div className="meta">{t.token} · {t.cls}<br />{t.party} · {t.delivery}{t.ghat ? ` · ${t.ghat}` : ''}<br />In {hm(t.entry)}{t.tare != null ? ` · tare ${t.tare} t` : ''}{t.gross != null ? ` · gross ${t.gross} t · net ${fmt(t.gross - t.tare, 2)} t` : ''}
-                      {t.bags ? <><br />{t.bags} bags ({fmt(t.bags / 20, 1)} MT){t.burst ? ` · ${t.burst} burst` : ''}</> : null}{t.delivery === 'Bulk' && t.bulkMT ? <><br />Bulk {t.bulkMT} MT</> : null}
-                      {t.ls ? <><br />LS {t.ls}</> : null}{t.dn ? <><br />DN {t.dn}</> : null}{t.blocked ? <><br /><span style={{ color: '#c62828' }}>{t.blocked}</span></> : null}</div>
-                    <TripActions t={t} c={c} code={code} isSec={isSec} isLog={isLog} setM={setM} close={close} />
-                  </div>))}
-              </div>);
-          })}
-        </div>
+        <>
+          <div className="lane-h">Outbound dispatch <span>{out.filter((t: any) => !t.gateOut).length} inside</span></div>
+          <div className="kanban">
+            {COLS[code].map((col) => { const items = out.filter((t: any) => t.stage === col); return <div className="kcol" key={col}><h4>{col}<span>{items.length}</span></h4>{items.map(card)}</div>; })}
+          </div>
+          <div className="lane-h" style={{ marginTop: 18 }}>Inbound deliveries <span>{inb.filter((t: any) => !t.gateOut).length} inside</span></div>
+          <div className="kanban">
+            {IN_COLS.map((col) => { const items = inb.filter((t: any) => t.stage === col); return <div className="kcol" key={col}><h4>{IN_LABEL[col]}<span>{items.length}</span></h4>{items.map(card)}{!items.length && <div className="kempty">—</div>}</div>; })}
+          </div>
+        </>
       )}
+      {tab === 'Weighbridge' && <Weighbridge c={c} code={code} canEdit={isSec} setM={setM} close={close} />}
       {tab === 'Delivery register' && <Register c={c} code={code} setM={setM} close={close} />}
       {tab === 'Sales orders' && <SOs c={c} />}
       {tab === 'Vendors' && <Vendors c={c} canEdit={isLog} setM={setM} close={close} />}
-      {tab === 'Vehicles' && <Card title="Vehicle master"><table className="t"><thead><tr><th>Vehicle no.</th><th>Class</th><th>Vendor</th><th className="n">Capacity (t)</th></tr></thead><tbody>{c.vehicles.map((v: any) => <tr key={v.no}><td>{v.no}</td><td>{v.class}</td><td>{c.vendors.find((x: any) => x.id === v.vendor)?.name || '—'}</td><td className="n">{v.capacity}</td></tr>)}</tbody></table></Card>}
+      {tab === 'Vehicles' && <Card title="Vehicle master"><table className="t"><thead><tr><th>Vehicle no.</th><th>Class</th><th>Vendor</th><th className="n">Capacity (t)</th></tr></thead><tbody>{c.vehicles.map((v: any) => <tr key={v.no}><td>{v.no}</td><td>{v.class}</td><td>{c.vendors.find((x: any) => x.id === v.vendor)?.name || '—'}</td><td className="n">{v.capacity}</td></tr>)}</tbody></table><p className="muted" style={{ fontSize: 12 }}>Add vehicles in Master Data → Vehicles & places.</p></Card>}
       {m}
     </Page>
   );
 }
 
+function Weighbridge({ c, code, canEdit, setM, close }: any) {
+  const waiting = c.trips.filter((t: any) => nextScale(t, code));
+  const tickets = [...(c.tickets || [])].reverse();
+  const tripOf = (id: string) => c.trips.find((t: any) => t.id === id);
+  return (
+    <div className="grid">
+      <Card title={`Vehicles waiting for a weighment (${waiting.length})`} right={<span className="muted" style={{ fontSize: 12 }}>Outbound: empty scale → loaded scale · Inbound: loaded scale → empty scale</span>}>
+        {waiting.length === 0 ? <div className="empty">No vehicle is waiting at the weighbridge.</div> : (
+          <table className="t"><thead><tr><th>Token</th><th>Vehicle</th><th>Direction</th><th>Party / purpose</th><th>Next weighment</th><th className="n">Recorded</th><th /></tr></thead>
+            <tbody>{waiting.map((t: any) => { const k = nextScale(t, code); return (
+              <tr key={t.id}><td>{t.token}</td><td><b>{t.vehicle}</b></td><td><Badge tone={isIn(t) ? 'n' : 'a'}>{isIn(t) ? 'Inbound' : 'Outbound'}</Badge></td><td>{t.party} · {t.purpose}</td>
+                <td>{k === 'tare' ? <Badge tone="a">Empty scale (tare)</Badge> : <Badge tone="g">Loaded scale (gross)</Badge>}</td>
+                <td className="n">{t.tare != null ? `Empty ${t.tare} t` : ''}{t.gross != null ? `Loaded ${t.gross} t` : ''}</td>
+                <td>{canEdit && <Btn className="btn p sm" onClick={() => setM(<Weigh t={t} kind={k} code={code} onClose={close} />)}>Weigh now</Btn>}</td></tr>); })}</tbody></table>)}
+      </Card>
+      <Card title={`Weighbridge ticket register (${tickets.length})`}>
+        {tickets.length === 0 ? <div className="empty">No weighments recorded yet.</div> : (
+          <table className="t"><thead><tr><th>Ticket</th><th>Date / time</th><th>Vehicle</th><th>Token</th><th>Scale</th><th className="n">Weight t</th><th className="n">Net t</th><th>Mode</th><th>Operator</th><th /></tr></thead>
+            <tbody>{tickets.map((k: any) => { const t = tripOf(k.trip); return (
+              <tr key={k.no}><td>{k.no}</td><td>{dmy(k.at)} {hm(k.at)}</td><td>{k.vehicle}</td><td>{k.token}</td><td>{k.kind === 'tare' ? 'Empty' : 'Loaded'}</td><td className="n">{fmt(k.weight, 2)}</td><td className="n">{k.net != null ? fmt(k.net, 3) : '—'}</td><td>{k.mode}</td><td>{k.by}</td>
+                <td>{t && <Btn kind="s" className="btn s sm" onClick={() => setM(<Docs t={t} c={c} code={code} initial="Scaling Copy" onClose={close} />)}>Scaling copy</Btn>}</td></tr>); })}</tbody></table>)}
+      </Card>
+    </div>
+  );
+}
+
 function TripActions({ t, c, code, isSec, isLog, setM, close }: any) {
-  const B = (label: string, el: any, kind = 'p') => <Btn className={`btn ${kind} sm`} style={{ marginRight: 4, marginTop: 4 }} onClick={() => setM(el)}>{label}</Btn>;
-  const docs = <Btn className="btn s sm" style={{ marginTop: 4 }} onClick={() => setM(<Docs t={t} c={c} code={code} onClose={close} />)}>Documents</Btn>;
+  const B = (label: string, el: any, kind = 'p') => <Btn className={`btn ${kind} sm`} onClick={() => setM(el)}>{label}</Btn>;
+  const docs = <Btn className="btn s sm" onClick={() => setM(<Docs t={t} c={c} code={code} onClose={close} />)}>Documents</Btn>;
   const s = t.stage;
-  if (code === 'ACL') return <div>
-    {isSec && s === 'Entry' && B('Weigh empty (tare)', <Weigh t={t} kind="tare" onClose={close} />)}
-    {isLog && s === 'Tare weighed' && B('Sales Order & Loading Slip', <LoadingSlip t={t} c={c} onClose={close} />)}
-    {isLog && s === 'Loading' && B('Confirm loaded', <Loaded t={t} onClose={close} />)}
-    {isSec && s === 'Loaded' && B('Weigh loaded (gross)', <Weigh t={t} kind="gross" onClose={close} />)}
-    {isLog && s === 'Gross weighed' && B('Issue Delivery Note', <IssueDN t={t} c={c} code={code} onClose={close} />, 'g')}
-    {isSec && s === 'DN issued' && B('Gate-out', <GateOut t={t} onClose={close} />, 'g')}
-    {docs}</div>;
-  return <div>
-    {isSec && s === 'Entry' && B('Weigh empty (tare)', <Weigh t={t} kind="tare" onClose={close} />)}
-    {isLog && s === 'Tare weighed' && B('Record items', <AilItems t={t} c={c} onClose={close} />)}
-    {isSec && s === 'Items recorded' && B('Weigh loaded (gross)', <Weigh t={t} kind="gross" onClose={close} />)}
-    {isLog && s === 'Gross weighed' && B('Generate documents', <IssueDN t={t} c={c} code={code} onClose={close} />, 'g')}
-    {isSec && s === 'Documents issued' && B('Gate-out', <GateOut t={t} onClose={close} />, 'g')}
-    {docs}</div>;
+  const pendingOverride = c.approvals.some((a: any) => a.onApprove?.kind === 'gate-override' && a.onApprove.trip === t.id && a.status === 'Pending');
+  const override = isSec && !t.gateOut && !t.overrideApproved && !pendingOverride && s !== 'DN issued' && s !== 'Documents issued' && !(isIn(t) && t.receiptRef) && B('Request gate override', <OverrideForm t={t} onClose={close} />, 's');
+  const overrideOut = isSec && t.overrideApproved && !t.gateOut && B('Gate-out (override)', <GateOut t={t} onClose={close} />, 'g');
+  let main: any = null;
+  if (isIn(t)) {
+    main = <>{isSec && s === 'Entry' && B('Loaded scale (gross)', <Weigh t={t} kind="gross" code={code} onClose={close} />)}
+      {isSec && s === 'Gross weighed' && B('Empty scale (tare)', <Weigh t={t} kind="tare" code={code} onClose={close} />)}
+      {isSec && s === 'Empty weighed' && t.receiptRef && B('Gate-out', <GateOut t={t} onClose={close} />, 'g')}
+      {s === 'Empty weighed' && !t.receiptRef && <div className="hint-sm">Waiting for Store to link the receipt (LC delivery / GRN).</div>}</>;
+  } else if (code === 'ACL') {
+    main = <>{isSec && s === 'Entry' && B('Empty scale (tare)', <Weigh t={t} kind="tare" code={code} onClose={close} />)}
+      {isLog && s === 'Tare weighed' && B('Sales Order & Loading Slip', <LoadingSlip t={t} c={c} onClose={close} />)}
+      {isLog && s === 'Loading' && B('Confirm loaded', <Loaded t={t} onClose={close} />)}
+      {isSec && s === 'Loaded' && B('Loaded scale (gross)', <Weigh t={t} kind="gross" code={code} onClose={close} />)}
+      {isLog && s === 'Gross weighed' && B('Issue Delivery Note', <IssueDN t={t} c={c} code={code} onClose={close} />, 'g')}
+      {isSec && s === 'DN issued' && B('Gate-out', <GateOut t={t} onClose={close} />, 'g')}</>;
+  } else {
+    main = <>{isSec && s === 'Entry' && B('Empty scale (tare)', <Weigh t={t} kind="tare" code={code} onClose={close} />)}
+      {isLog && s === 'Tare weighed' && B('Record items', <AilItems t={t} c={c} onClose={close} />)}
+      {isSec && s === 'Items recorded' && B('Loaded scale (gross)', <Weigh t={t} kind="gross" code={code} onClose={close} />)}
+      {isLog && s === 'Gross weighed' && B('Generate documents', <IssueDN t={t} c={c} code={code} onClose={close} />, 'g')}
+      {isSec && s === 'Documents issued' && B('Gate-out', <GateOut t={t} onClose={close} />, 'g')}</>;
+  }
+  return <div className="kactions">{main}{overrideOut}{override}{pendingOverride && <span className="chip">Override pending</span>}{docs}</div>;
+}
+
+function OverrideForm({ t, onClose }: any) {
+  const [reason, setReason] = useState('');
+  const [kind, setKind] = useState('Vehicle returned empty / trip cancelled');
+  const save = () => attempt(() => act('Gate override requested', (x) => {
+    if (!reason.trim()) throw new Error('A detailed reason is required.');
+    raiseApproval(x, { type: 'Gate override', ref: t.token, title: `${t.vehicle} (${t.party}) to leave without completed documents — ${kind}: ${reason}`, chain: ['Plant Head'], onApprove: { kind: 'gate-override', trip: t.id } });
+    onClose(); return `Gate override requested for ${t.vehicle}`;
+  }), 'Override request sent to the Plant Head.');
+  return (
+    <Modal title={`Gate override — ${t.vehicle}`} onClose={onClose}>
+      <p className="hint">Use only when a vehicle must leave without a Delivery Note or receipt. The Plant Head must approve before gate-out.</p>
+      <div className="form">
+        <Field label="Override type" req><Sel options={['Vehicle returned empty / trip cancelled', 'Sales Order cancelled after entry', 'Material rejected at gate', 'Breakdown / emergency exit']} value={kind} onChange={(e: any) => setKind(e.target.value)} /></Field>
+        <Field label="Reason" req><Inp value={reason} onChange={(e: any) => setReason(e.target.value)} /></Field>
+      </div>
+      <div className="actions"><Btn kind="s" onClick={onClose}>Cancel</Btn><Btn onClick={save}>Send request</Btn></div>
+    </Modal>
+  );
 }
 
 function EntryForm({ c, code, onClose }: any) {
-  const [f, setF] = useState<any>({ vehicle: '', newVehicle: '', cls: CLASSES[0], driver: '', mobile: '', party: '', purpose: code === 'ACL' ? 'Cement loading' : 'Non-Ferrous dispatch', delivery: 'Bag' });
+  const [f, setF] = useState<any>({ vehicle: '', newVehicle: '', cls: CLASSES[0], driver: '', mobile: '', party: '', purpose: PURPOSES[code][0], delivery: 'Bag', weight: '', mode: 'Weighbridge indicator', reason: '' });
   const s = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   const veh = c.vehicles.find((v: any) => v.no === f.vehicle);
-  const parties = [...new Set(c.salesOrders.map((o: any) => o.party))];
+  const parties = [...new Set([...(c.parties || []), ...c.salesOrders.map((o: any) => o.party)])] as string[];
+  const inbound = INBOUND.includes(f.purpose);
   const save = () => attempt(() => act('Entry token issued', (x) => {
     const no = f.vehicle === '__new' ? f.newVehicle.trim().toUpperCase() : f.vehicle;
     if (!no) throw new Error('Truck / transportation number is required.');
@@ -87,51 +164,81 @@ function EntryForm({ c, code, onClose }: any) {
     if (x.trips.some((t: any) => t.vehicle === no && !t.gateOut)) throw new Error(`Vehicle ${no} is already inside the plant.`);
     if (f.vehicle === '__new') x.vehicles.push({ no, class: f.cls, capacity: 20 });
     const token = nextNo(x, code, 'TKN', 4, true);
-    const t = { id: token, token, vehicle: no, driver: f.driver, mobile: f.mobile, party: f.party, purpose: f.purpose, entry: nowISO(), stage: 'Entry', tare: null, gross: null, cls: veh?.class || f.cls, delivery: f.delivery, so: [], ghat: '', bags: 0, burst: 0, ls: null, dn: null, nf: [], fgLines: [] };
+    const t: any = { id: token, token, vehicle: no, driver: f.driver, mobile: f.mobile, party: f.party, purpose: f.purpose, direction: inbound ? 'In' : 'Out', entry: nowISO(), stage: 'Entry', tare: null, gross: null, cls: veh?.class || f.cls, delivery: f.delivery, so: [], ghat: '', bags: 0, burst: 0, ls: null, dn: null, nf: [], fgLines: [] };
     x.trips.push(t);
-    onClose(); setTimeout(() => window.dispatchEvent(new CustomEvent('show-token', { detail: token })), 0);
-    return `Entry token ${token} for ${no} (${f.party})`;
+    if (f.weight !== '') recordWeighment(x, t, inbound ? 'gross' : 'tare', num(f.weight), f.mode, f.reason, code);
+    onClose();
+    return `Entry token ${token} for ${no} (${f.party})${f.weight !== '' ? ` · ${inbound ? 'loaded' : 'empty'} weight ${f.weight} t` : ''}`;
   }), 'Entry token issued.');
   return (
-    <Modal title="Transportation entry" onClose={onClose}>
+    <Modal title="Transportation entry" onClose={onClose} wide>
+      <div className="form-section">Vehicle and driver</div>
       <div className="form">
         <Field label="Truck no. / transportation no." req><Sel placeholder="— select vehicle —" options={[...c.vehicles.filter((v: any) => !c.trips.some((t: any) => t.vehicle === v.no && !t.gateOut)).map((v: any) => ({ value: v.no, label: `${v.no} (${v.class})` })), { value: '__new', label: '+ New vehicle' }]} value={f.vehicle} onChange={s('vehicle')} /></Field>
         {f.vehicle === '__new' ? <Field label="New vehicle number" req><Inp value={f.newVehicle} onChange={s('newVehicle')} /></Field> : <Field label="Vehicle class"><Inp readOnly value={veh?.class || ''} /></Field>}
         {f.vehicle === '__new' && <Field label="Vehicle class" req><Sel options={CLASSES} value={f.cls} onChange={s('cls')} /></Field>}
         <Field label="Driver name" req><Inp value={f.driver} onChange={s('driver')} /></Field>
         <Field label="Driver mobile" req><Inp value={f.mobile} onChange={s('mobile')} placeholder="01XXX-XXXXXX" /></Field>
+      </div>
+      <div className="form-section">Visit</div>
+      <div className="form">
         <Field label="Party name" req><Sel placeholder="— select party —" options={parties} value={f.party} onChange={s('party')} /></Field>
-        <Field label="Purpose" req><Sel options={code === 'ACL' ? ['Cement loading', 'Bulk loading', 'Raw material delivery', 'Spares delivery'] : ['Non-Ferrous dispatch', 'Finished goods dispatch', 'Scrap delivery', 'Spares delivery']} value={f.purpose} onChange={s('purpose')} /></Field>
+        <Field label="Purpose" req hint={inbound ? 'Inbound: loaded scale first, empty scale after unloading' : 'Outbound: empty scale first, loaded scale after loading'}><Sel options={PURPOSES[code]} value={f.purpose} onChange={s('purpose')} /></Field>
         <Field label="Delivery type" req><Sel options={['Bag', 'Bulk']} value={f.delivery} onChange={s('delivery')} /></Field>
+      </div>
+      <div className="form-section">{inbound ? 'Loaded scale at entry (optional)' : 'Empty scale at entry (optional)'}</div>
+      <div className="form">
+        <Field label={inbound ? 'Loaded weight (t)' : 'Empty weight / tare (t)'} hint="Leave blank to weigh later on the Weighbridge tab"><Inp aria-label="Entry weight" type="number" step="0.01" value={f.weight} onChange={s('weight')} /></Field>
+        <Field label="Weight entry mode"><Sel options={['Weighbridge indicator', 'Manual entry']} value={f.mode} onChange={s('mode')} /></Field>
+        {f.mode === 'Manual entry' && <Field label="Manual entry reason" req><Inp value={f.reason} onChange={s('reason')} /></Field>}
       </div>
       <div className="actions"><Btn kind="s" onClick={onClose}>Cancel</Btn><Btn onClick={save}>Issue Entry Token</Btn></div>
     </Modal>
   );
 }
 
-function Weigh({ t, kind, onClose }: any) {
+// shared weighment logic: validates, updates the trip and writes a weighbridge ticket
+function recordWeighment(x: any, tr: any, kind: string, v: number, mode: string, reason: string, code: string) {
+  if (!(v > 0) || v > 80) throw new Error('Enter a weight in tonnes between 0 and 80.');
+  if (mode === 'Manual entry' && !reason.trim()) throw new Error('A reason is required for manual weight entry.');
+  const need = nextScale(tr, code);
+  if (kind !== need) throw new Error(`This vehicle needs the ${need === 'tare' ? 'empty' : 'loaded'} scale next.`);
+  if (kind === 'gross' && tr.tare != null && v <= tr.tare) throw new Error(`Loaded weight must be greater than the empty weight (${tr.tare} t).`);
+  if (kind === 'tare' && tr.gross != null && v >= tr.gross) throw new Error(`Empty weight must be lower than the loaded weight (${tr.gross} t).`);
+  const at = nowISO();
+  if (kind === 'tare') { tr.tare = v; tr.tareAt = at; tr.stage = isIn(tr) ? 'Empty weighed' : 'Tare weighed'; }
+  else { tr.gross = v; tr.grossAt = at; tr.stage = 'Gross weighed'; }
+  const net = tr.tare != null && tr.gross != null ? Math.round((tr.gross - tr.tare) * 1000) / 1000 : null;
+  if (net != null) tr.netMT = net;
+  tr.weighReason = mode === 'Manual entry' ? `Manual — ${reason}` : 'Weighbridge indicator';
+  x.tickets = x.tickets || [];
+  const no = `${code}-WB-${String(x.tickets.length + 5001)}`;
+  x.tickets.push({ no, at, trip: tr.id, token: tr.token, vehicle: tr.vehicle, kind, weight: v, net, mode: tr.weighReason, by: user()?.name });
+  return { no, net };
+}
+
+function Weigh({ t, kind, code, onClose }: any) {
   const [w, setW] = useState('');
-  const [reason, setReason] = useState('Indicator not connected — manual entry');
+  const [mode, setMode] = useState('Weighbridge indicator');
+  const [reason, setReason] = useState('');
+  const other = kind === 'gross' ? t.tare : t.gross;
   const save = () => attempt(() => act(kind === 'tare' ? 'Empty weight recorded' : 'Loaded weight recorded', (x) => {
-    const v = num(w);
-    if (!(v > 0) || v > 80) throw new Error('Enter a weight in tonnes between 0 and 80.');
-    if (!reason.trim()) throw new Error('A reason is required for manual weight entry.');
     const tr = x.trips.find((y: any) => y.id === t.id);
-    if (kind === 'gross' && v <= tr.tare) throw new Error(`Loaded weight must be greater than the empty weight (${tr.tare} t).`);
-    if (kind === 'tare') { tr.tare = v; tr.tareAt = nowISO(); tr.stage = 'Tare weighed'; }
-    else { tr.gross = v; tr.grossAt = nowISO(); tr.netMT = Math.round((v - tr.tare) * 1000) / 1000; tr.stage = 'Gross weighed'; }
-    tr.weighReason = reason;
-    onClose(); return `${t.token}: ${kind} ${v} t${kind === 'gross' ? ` · net ${fmt(v - tr.tare, 3)} t` : ''}`;
-  }), kind === 'tare' ? 'Empty weight recorded. Scaling copy available under Documents.' : 'Loaded weight recorded. Net weight calculated.');
+    const r = recordWeighment(x, tr, kind, num(w), mode, reason, code);
+    onClose(); return `${t.token}: ${kind === 'tare' ? 'empty' : 'loaded'} ${w} t (ticket ${r.no})${r.net != null ? ` · net ${fmt(r.net, 3)} t` : ''}`;
+  }), kind === 'tare' ? 'Empty weight recorded. Scaling copy available under Documents.' : 'Loaded weight recorded.');
   return (
-    <Modal title={`${kind === 'tare' ? 'Empty vehicle scaling (tare)' : 'Loaded vehicle scaling (gross)'} — ${t.vehicle}`} onClose={onClose}>
+    <Modal title={`${kind === 'tare' ? 'Empty scale (tare)' : 'Loaded scale (gross)'} — ${t.vehicle}`} onClose={onClose}>
       <div className="form">
-        <Field label="Weight (tonnes)" req hint="Read from the weighbridge indicator where connected"><Inp aria-label="Weight" type="number" step="0.01" value={w} onChange={(e: any) => setW(e.target.value)} autoFocus /></Field>
-        <Field label="Manual entry reason" req><Inp value={reason} onChange={(e: any) => setReason(e.target.value)} /></Field>
-        {kind === 'gross' && <Field label="Empty weight (tare)"><Inp readOnly value={`${t.tare} t`} /></Field>}
-        {kind === 'gross' && w && <Field label="Net weight"><Inp readOnly value={`${fmt(num(w) - t.tare, 3)} t`} /></Field>}
+        <Field label="Token"><Inp readOnly value={`${t.token} · ${t.party}`} /></Field>
+        <Field label="Weighment"><Inp readOnly value={kind === 'tare' ? 'Empty vehicle (tare)' : 'Loaded vehicle (gross)'} /></Field>
+        <Field label="Weight (tonnes)" req hint="Read from the weighbridge indicator"><Inp aria-label="Weight" type="number" step="0.01" value={w} onChange={(e: any) => setW(e.target.value)} autoFocus /></Field>
+        <Field label="Entry mode" req><Sel options={['Weighbridge indicator', 'Manual entry']} value={mode} onChange={(e: any) => setMode(e.target.value)} /></Field>
+        {mode === 'Manual entry' && <Field label="Manual entry reason" req><Inp value={reason} onChange={(e: any) => setReason(e.target.value)} /></Field>}
+        {other != null && <Field label={kind === 'gross' ? 'Empty weight (tare)' : 'Loaded weight (gross)'}><Inp readOnly value={`${other} t`} /></Field>}
+        {other != null && w && <Field label="Net weight"><Inp readOnly value={`${fmt(Math.abs(num(w) - other), 3)} t`} /></Field>}
       </div>
-      <div className="actions"><Btn kind="s" onClick={onClose}>Cancel</Btn><Btn onClick={save}>Save weight</Btn></div>
+      <div className="actions"><Btn kind="s" onClick={onClose}>Cancel</Btn><Btn onClick={save}>Save weight & print ticket</Btn></div>
     </Modal>
   );
 }
@@ -279,23 +386,24 @@ function IssueDN({ t, c, code, onClose }: any) {
 function GateOut({ t, onClose }: any) {
   const save = () => attempt(() => act('Gate-out', (x) => {
     const tr = x.trips.find((y: any) => y.id === t.id);
-    if (!tr.dn) throw new Error('Gate-out is allowed only after the Delivery Note / documents are issued.');
+    const ok = tr.dn || tr.overrideApproved || (tr.direction === 'In' && tr.receiptRef && tr.tare != null);
+    if (!ok) throw new Error('Gate-out is allowed only after the Delivery Note / receipt is complete, or with an approved gate override.');
     tr.gateOut = nowISO(); tr.stage = 'Gate-out';
-    onClose(); return `${t.vehicle} left the plant (${t.dn})`;
+    onClose(); return `${t.vehicle} left the plant (${tr.dn || tr.receiptRef || 'gate override'})`;
   }), 'Vehicle released. Trip closed.');
   return (
     <Modal title={`Gate-out — ${t.vehicle}`} onClose={onClose}>
-      <p>Documents checked: <b>{t.dn}</b>{t.vat ? `, ${t.vat}` : ''}{t.mtc ? `, ${t.mtc}` : ''}. Net weight {fmt(t.gross - t.tare, 3)} t.</p>
+      <p>{t.dn ? <>Documents checked: <b>{t.dn}</b>{t.vat ? `, ${t.vat}` : ''}{t.mtc ? `, ${t.mtc}` : ''}.</> : t.receiptRef ? <>Receipt linked: <b>{t.receiptRef}</b>.</> : <b>Leaving under an approved gate override.</b>}{t.tare != null && t.gross != null ? ` Net weight ${fmt(t.gross - t.tare, 3)} t.` : ''}</p>
       <div className="actions"><Btn kind="s" onClick={onClose}>Cancel</Btn><Btn kind="g" onClick={save}>Confirm gate-out</Btn></div>
     </Modal>
   );
 }
 
-function Docs({ t, c, code, onClose }: any) {
+function Docs({ t, c, code, onClose, initial }: any) {
   const comp = code === 'ACL' ? 'Anwar Cement Ltd.' : 'Anwar Ispat Ltd.';
   const site = code === 'ACL' ? 'Tataitola, B.K. Roypara, Gazaria, Munshiganj' : 'Kunia Pachor, Targach, Gazipur';
-  const opts = ['Entry Token', ...(t.tare != null ? ['Scaling Copy'] : []), ...(t.ls ? ['Loading Slip'] : []), ...(t.dn ? ['Delivery Note'] : []), ...(t.vat ? ['VAT Copy'] : []), ...(t.mtc ? ['MTC'] : [])];
-  const [d, setD] = useState(opts[opts.length - 1]);
+  const opts = ['Entry Token', ...(t.tare != null || t.gross != null ? ['Scaling Copy'] : []), ...(t.ls ? ['Loading Slip'] : []), ...(t.dn ? ['Delivery Note'] : []), ...(t.vat ? ['VAT Copy'] : []), ...(t.mtc ? ['MTC'] : [])];
+  const [d, setD] = useState(initial && opts.includes(initial) ? initial : opts[opts.length - 1]);
   const so = c.salesOrders.find((o: any) => o.no === (t.so || [])[0]);
   const lines = code === 'ACL' ? [{ desc: `${PRODUCT_LABEL[t.product] || 'Cement'}${t.bag ? ` — ${t.bag} bag` : ''}`, uom: t.delivery === 'Bag' ? 'Bag' : 'MT', qty: t.delivery === 'Bag' ? t.bags : fmt(t.netMT || 0, 3), kg: t.delivery === 'Bag' ? t.bags * 50 : (t.netMT || 0) * 1000 }]
     : [...(t.nf || []).map((l: any) => ({ desc: `${itemOf(c, l.item).name} (${itemOf(c, l.item).nf?.category})`, uom: itemOf(c, l.item).uom, qty: l.qty, price: 0 })), ...(t.fgLines || []).map((l: any) => { const lot = c.fg.find((x: any) => x.id === l.item); return { desc: `Rebar ${lot.dia} mm ${lot.grade} ${lot.form} (heat ${lot.heat})`, uom: 'MT', qty: l.qty, lot }; })];
@@ -306,7 +414,7 @@ function Docs({ t, c, code, onClose }: any) {
       <div className="print-doc">
         <h2>{comp}</h2><div className="sub">{site}</div><div className="sub"><b><u>{d === 'Scaling Copy' ? 'TRANSPORTATION SCALING COPY' : d.toUpperCase()}</u></b></div>
         {d === 'Entry Token' && <table><tbody><tr><td>Token no.</td><td><b>{t.token}</b></td></tr><tr><td>Date</td><td>{dmy(t.entry)} {hm(t.entry)}</td></tr><tr><td>Truck no. / Transportation no.</td><td>{t.vehicle}</td></tr><tr><td>Party name</td><td>{t.party}</td></tr><tr><td>Driver name</td><td>{t.driver} ({t.mobile})</td></tr><tr><td>Vehicle class / delivery</td><td>{t.cls} · {t.delivery}</td></tr></tbody></table>}
-        {d === 'Scaling Copy' && <table><tbody><tr><td>Token</td><td>{t.token}</td></tr><tr><td>Vehicle</td><td>{t.vehicle}</td></tr><tr><td>Empty weight (tare)</td><td>{t.tare} t at {hm(t.tareAt || t.entry)}</td></tr><tr><td>Loaded weight (gross)</td><td>{t.gross != null ? `${t.gross} t at ${hm(t.grossAt)}` : '—'}</td></tr><tr><td>Net weight</td><td><b>{t.gross != null ? `${fmt(t.gross - t.tare, 3)} t` : '—'}</b></td></tr><tr><td>Entry mode</td><td>{t.weighReason}</td></tr></tbody></table>}
+        {d === 'Scaling Copy' && <table><tbody><tr><td>Token</td><td>{t.token}</td></tr><tr><td>Vehicle</td><td>{t.vehicle}</td></tr><tr><td>Empty weight (tare)</td><td>{t.tare != null ? `${t.tare} t at ${hm(t.tareAt || t.entry)}` : '—'}</td></tr><tr><td>Loaded weight (gross)</td><td>{t.gross != null ? `${t.gross} t at ${hm(t.grossAt)}` : '—'}</td></tr><tr><td>Net weight</td><td><b>{t.gross != null && t.tare != null ? `${fmt(t.gross - t.tare, 3)} t` : '—'}</b></td></tr><tr><td>Weighbridge tickets</td><td>{(c.tickets || []).filter((k: any) => k.trip === t.id).map((k: any) => k.no).join(', ') || '—'}</td></tr><tr><td>Entry mode</td><td>{t.weighReason}</td></tr></tbody></table>}
         {d === 'Loading Slip' && <><div className="sub">(For internal use only)</div><table><tbody><tr><td>Loading slip</td><td><b>{t.ls}</b></td></tr><tr><td>Party / address</td><td>{t.party}, {so?.address}</td></tr><tr><td>Sales Order</td><td>{(t.so || []).join(', ')}</td></tr><tr><td>Product / bag type</td><td>{PRODUCT_LABEL[t.product] || t.product} {t.bag || ''}</td></tr><tr><td>Quantity</td><td>{t.delivery === 'Bag' ? `${t.bags} bags` : `${t.bulkMT} MT bulk`}</td></tr><tr><td>Vehicle no.</td><td>{t.vehicle}</td></tr><tr><td>Ghat / loading point</td><td>{t.ghat}</td></tr></tbody></table><div className="sig"><span>Security</span><span>Logistics</span></div></>}
         {(d === 'Delivery Note' || d === 'VAT Copy') && <>
           <table><tbody><tr><td>{d === 'VAT Copy' ? 'VAT copy no.' : 'DN no.'}</td><td><b>{d === 'VAT Copy' ? t.vat : t.dn}</b></td><td>Date</td><td>{dmy(t.dnAt || nowISO())}</td></tr><tr><td>Buyer's order no.</td><td>{(t.so || []).join(', ') || '—'}</td><td>Buyer</td><td>{t.party}</td></tr><tr><td>Site address</td><td>{so?.address || '—'}</td><td>Vehicle / driver</td><td>{t.vehicle} · {t.driver} ({t.mobile})</td></tr><tr><td>Delivery type</td><td>{t.delivery}</td><td>Ghat / place</td><td>{t.ghat || '—'}</td></tr></tbody></table>
@@ -357,7 +465,7 @@ function Vendors({ c, canEdit, setM, close }: any) {
       <Card title="Vendor enlistment" right={canEdit && <Btn onClick={() => setM(<VendorForm onClose={close} />)}>+ Enlist vendor</Btn>}>
         <table className="t"><thead><tr><th>Vendor</th><th>Type</th><th>Contact</th><th>Documents valid to</th><th>Status</th><th /></tr></thead>
           <tbody>{c.vendors.map((x: any) => <tr key={x.id} className={sel === x.id ? 'sel' : ''}><td>{x.name}</td><td>{x.type}</td><td>{x.contact} · {x.mobile}</td><td>{dmy(x.docExpiry)}</td><td><Badge>{x.status}</Badge></td>
-            <td style={{ whiteSpace: 'nowrap' }}><Btn className="btn s sm" onClick={() => setSel(x.id)}>Profile</Btn>{canEdit && x.status === 'Pending' && <Btn className="btn g sm" style={{ marginLeft: 4 }} onClick={() => attempt(() => act('Vendor enlisted', (d) => { d.vendors.find((y: any) => y.id === x.id).status = 'Enlisted'; return `Vendor ${x.name} enlisted`; }), 'Vendor enlisted.')}>Enlist</Btn>}</td></tr>)}</tbody></table>
+            <td style={{ whiteSpace: 'nowrap' }}><Btn className="btn s sm" onClick={() => setSel(x.id)}>Profile</Btn>{x.status === 'Pending' && <span className="chip" style={{ marginLeft: 4 }}>Awaiting Plant Head</span>}</td></tr>)}</tbody></table>
       </Card>
       <Card title={v ? `Vendor profile — ${v.name}` : 'Vendor profile'}>
         {!v ? <div className="empty">Select a vendor to see the profile.</div> : <>
@@ -375,9 +483,11 @@ function VendorForm({ onClose }: any) {
   const s = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   const save = () => attempt(() => act('Vendor enlistment', (x) => {
     if (!f.name || !f.contact || !f.mobile || !f.licence || !f.docExpiry) throw new Error('All enlistment fields are required.');
-    x.vendors.push({ id: 'V' + Date.now(), ...f, status: 'Pending' });
+    const id = 'V' + Date.now();
+    x.vendors.push({ id, ...f, status: 'Pending' });
+    raiseApproval(x, { type: 'Vendor enlistment', ref: f.name, title: `${f.type} vendor ${f.name} · licence ${f.licence} · documents valid to ${dmy(f.docExpiry)}`, chain: ['Plant Head'], onApprove: { kind: 'vendor', id } });
     onClose(); return `Vendor ${f.name} submitted for enlistment`;
-  }), 'Vendor submitted (status Pending).');
+  }), 'Vendor submitted for Plant Head approval.');
   return (
     <Modal title="Vendor enlistment" onClose={onClose}>
       <div className="form">

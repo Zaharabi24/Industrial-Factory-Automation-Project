@@ -25,4 +25,15 @@ npm run dev        # http://localhost:5180
 | Logistics | Entry token, tare / gross scaling, Sales Order check, Loading Slip, Ghat filter, weighbridge variance approval, Delivery Note, gate-out, vendors | Entry token, scaling, Non-Ferrous / FG item recording, net weight, Scaling Copy, DN, VAT Copy, MTC |
 | Shared | Machinery register & OEE, Production Dashboard vs sales plan, approvals engine (segregation of duties), audit trail | |
 
+## v0.2 improvements
+
+The full audit, gap list and function → input → output → approval map is in [`docs/platform-audit-and-mapping.md`](docs/platform-audit-and-mapping.md). Highlights:
+
+- **Production Status** page for both companies: progress vs plan, mill/furnace timelines, silo levels, stage pipeline (WIP and yield), heat tracker.
+- **Master Data** module: items, Sales Orders (with CSV import), parties, vehicles, Ghats, recipes, specifications, departments.
+- **Weighbridge** tab with empty / loaded scale inputs, ticket register and scaling copies; empty weight can be captured at entry; inbound deliveries (loaded → empty) linked to LC / GRN receipts.
+- **Approval chains** added: requisitions, stock adjustments (physical count), recipe changes, spec changes, daily report submission, day re-opening, gate override, vendor enlistment.
+- Shift close and day submission for CCR; SRIN issue against approved requisitions; sales plan input; machine edit and OEE auto-fill.
+- Redesigned interface: icon navigation, breadcrumbs, notification centre, consistent cards, tables, forms and modals.
+
 Stack: React 18 + Vite + TypeScript, React Router, Recharts. No backend: every rule runs in the browser (`src/data/calc.ts`, `src/data/derive.ts`).

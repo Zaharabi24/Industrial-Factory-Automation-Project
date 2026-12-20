@@ -11,6 +11,7 @@ export default function Planning({ code, canEdit }: any) {
   const ch = planningChain(c, period);
   const [dm, setDm] = useState(false);
   const [pl, setPl] = useState(false);
+  const [edit, setEdit] = useState<any>(null);
   const T = (k: string) => ch.rows.reduce((s: number, r: any) => s + r[k], 0);
   const today = todayISO();
   const dim = new Date(+period.slice(0, 4), +period.slice(5, 7), 0).getDate();
@@ -27,11 +28,11 @@ export default function Planning({ code, canEdit }: any) {
         <div className="tile g"><div className="tile-l">Actual production (calculated)</div><div className="tile-v">{fmt(T('actual'), 0)}<span>MT</span></div><div className="tile-s">Need/day to meet demand: {fmt(Math.max(0, T('qty') - T('supplied')) / left, 0)} MT</div></div>
       </div>
       <Card title="SKU planning chain">
-        <table className="t"><thead><tr><th>SKU</th><th>Pack</th><th>Bag</th><th className="n">Demand</th><th className="n">Planned (DAP)</th><th className="n">Supplied (PAS)</th><th className="n">Actual (AP)</th><th className="n">Unplanned</th><th className="n">Unsupplied</th><th className="n">Attainment</th></tr></thead>
+        <table className="t"><thead><tr><th>SKU</th><th>Pack</th><th>Bag</th><th className="n">Demand</th><th className="n">Planned (DAP)</th><th className="n">Supplied (PAS)</th><th className="n">Actual (AP)</th><th className="n">Unplanned</th><th className="n">Unsupplied</th><th className="n">Attainment</th>{canEdit && <th />}</tr></thead>
           <tbody>{ch.rows.map((r: any) => (
             <tr key={r.id}><td><b>{r.sku}</b></td><td>{r.pack}</td><td>{r.bag || '—'}</td><td className="n">{fmt(r.qty, 0)}</td><td className="n">{fmt(r.planned, 0)}</td><td className="n">{fmt(r.supplied, 0)}</td><td className="n"><b>{fmt(r.actual, 0)}</b></td>
-              <td className="n">{fmt(r.unplanned, 0)}</td><td className="n">{fmt(r.unsupplied, 0)}</td><td className="n">{fmt(r.attainment, 0)}%</td></tr>))}
-            <tr className="tot"><td colSpan={3}>Total</td><td className="n">{fmt(T('qty'), 0)}</td><td className="n">{fmt(T('planned'), 0)}</td><td className="n">{fmt(T('supplied'), 0)}</td><td className="n">{fmt(T('actual'), 0)}</td><td className="n">{fmt(T('unplanned'), 0)}</td><td className="n">{fmt(T('unsupplied'), 0)}</td><td /></tr>
+              <td className="n">{fmt(r.unplanned, 0)}</td><td className="n">{fmt(r.unsupplied, 0)}</td><td className="n">{fmt(r.attainment, 0)}%</td>{canEdit && <td className="actions-cell"><Btn kind="s" className="btn s sm" onClick={() => setEdit(r)}>Edit</Btn><Btn kind="s" className="btn s sm" onClick={() => attempt(() => act('SKU demand removed', (x) => { x.skuDemand = x.skuDemand.filter((d: any) => d.id !== r.id); return `Demand ${r.key} removed`; }), 'Demand line removed.')}>Delete</Btn></td>}</tr>))}
+            <tr className="tot"><td colSpan={3}>Total</td><td className="n">{fmt(T('qty'), 0)}</td><td className="n">{fmt(T('planned'), 0)}</td><td className="n">{fmt(T('supplied'), 0)}</td><td className="n">{fmt(T('actual'), 0)}</td><td className="n">{fmt(T('unplanned'), 0)}</td><td className="n">{fmt(T('unsupplied'), 0)}</td><td />{canEdit && <td />}</tr>
           </tbody></table>
         <div className="hint" style={{ marginTop: 12, marginBottom: 0 }}>
           <b>Actual Production</b> = Production Against Supply + closing FG stock − opening FG stock (silo + packed bags). Reconciliation with CCR measured output this month:
@@ -40,11 +41,12 @@ export default function Planning({ code, canEdit }: any) {
         </div>
       </Card>
       <Card title={`Today's production plan (${today})`} className="" right={<span className="muted" style={{ fontSize: 13 }}>Planned MT = hours × standard rate · max 24 h per mill per day</span>}>
-        <table className="t"><thead><tr><th>Mill</th><th>Product</th><th className="n">Hours</th><th className="n">Std rate</th><th className="n">Planned MT</th></tr></thead>
-          <tbody>{c.planLines.filter((p: any) => p.date === today).map((p: any) => <tr key={p.id}><td>{p.mill}</td><td>{PRODUCT_LABEL[p.product]}</td><td className="n">{p.hours}</td><td className="n">{STD_RATE[p.mill]?.[p.product]}</td><td className="n">{fmt(p.hours * (STD_RATE[p.mill]?.[p.product] || 0), 0)}</td></tr>)}</tbody></table>
+        <table className="t"><thead><tr><th>Mill</th><th>Product</th><th className="n">Hours</th><th className="n">Std rate</th><th className="n">Planned MT</th>{canEdit && <th />}</tr></thead>
+          <tbody>{c.planLines.filter((p: any) => p.date === today).map((p: any) => <tr key={p.id}><td>{p.mill}</td><td>{PRODUCT_LABEL[p.product]}</td><td className="n">{p.hours}</td><td className="n">{STD_RATE[p.mill]?.[p.product]}</td><td className="n">{fmt(p.hours * (STD_RATE[p.mill]?.[p.product] || 0), 0)}</td>{canEdit && <td><Btn kind="s" className="btn s sm" disabled={!!(c.dayClose || {})[today]} onClick={() => attempt(() => act('Plan line removed', (x) => { if ((x.dayClose || {})[today]) throw new Error('The day is closed.'); x.planLines = x.planLines.filter((y: any) => y.id !== p.id); return `Plan line ${p.mill} ${p.product} removed`; }), 'Plan line removed.')}>Delete</Btn></td>}</tr>)}</tbody></table>
       </Card>
       {dm && <DemandForm c={c} period={period} onClose={() => setDm(false)} />}
       {pl && <PlanForm c={c} onClose={() => setPl(false)} />}
+      {edit && <EditDemand d={edit} onClose={() => setEdit(null)} />}
     </Page>
   );
 }
@@ -101,4 +103,14 @@ function PlanForm({ c, onClose }: any) {
       <div className="actions"><Btn kind="s" onClick={onClose}>Cancel</Btn><Btn onClick={save}>Add</Btn></div>
     </Modal>
   );
+}
+
+function EditDemand({ d, onClose }: any) {
+  const [q, setQ] = useState<any>(d.qty);
+  const save = () => attempt(() => act('SKU demand edited', (x) => {
+    const v = num(q); if (!(v > 0)) throw new Error('Demand quantity must be greater than 0.');
+    const row = x.skuDemand.find((y: any) => y.id === d.id); const old = row.qty; row.qty = v;
+    onClose(); return `Demand ${d.key}: ${old} → ${v} MT`;
+  }), 'Demand updated.');
+  return <Modal title={`Edit demand — ${d.sku} ${d.pack}${d.bag ? ' ' + d.bag : ''}`} onClose={onClose}><Field label="Demand quantity (MT)" req><Inp type="number" value={q} onChange={(e: any) => setQ(e.target.value)} /></Field><div className="actions"><Btn kind="s" onClick={onClose}>Cancel</Btn><Btn onClick={save}>Save</Btn></div></Modal>;
 }

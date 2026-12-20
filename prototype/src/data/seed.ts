@@ -40,7 +40,7 @@ function common(code: 'ACL' | 'AIL') {
     approvals: [] as any[],
     requisitions: [] as any[], indents: [] as any[], workOrders: [] as any[], grns: [] as any[], qcerts: [] as any[],
     lcShipments: [] as any[], srins: [] as any[], trips: [] as any[],
-    audit: [] as any[],
+    audit: [] as any[], counts: [] as any[], shifts: {} as any, tickets: [] as any[], alerts: [] as any[],
   };
 }
 
@@ -79,8 +79,8 @@ function seedACL() {
     { id: 'R-BIS-v1', product: 'PPC-BIS', mills: ['Mill-1', 'Mill-2', 'Mill-3'], mix: { Clinker: 56, Gypsum: 4, 'Fly ash': 30, Limestone: 4, Slag: 6 }, status: 'Active', from: dayISO(-90) },
   ];
   c.silos = [
-    { code: 'Silo-1', product: 'OPC-ACSL', open: 940 }, { code: 'Silo-2', product: 'OPC', open: 210 }, { code: 'Silo-3', product: 'OPC(FF)', open: 60 },
-    { code: 'Silo-4', product: 'PPC-BIS', open: 120 }, { code: 'Silo-6', product: 'PCC', open: 2860 },
+    { code: 'Silo-1', product: 'OPC-ACSL', open: 940, capacity: 2500 }, { code: 'Silo-2', product: 'OPC', open: 210, capacity: 1500 }, { code: 'Silo-3', product: 'OPC(FF)', open: 60, capacity: 1000 },
+    { code: 'Silo-4', product: 'PPC-BIS', open: 120, capacity: 1500 }, { code: 'Silo-6', product: 'PCC', open: 2860, capacity: 6000 },
   ];
   c.siloMoves = [];
   c.packedBagsOpen = 9800; // packed, undelivered bags at day start
@@ -173,10 +173,13 @@ function seedACL() {
     { id: 'ACL-TKN-2', token: 'ACL-TKN-' + dayISO(0).slice(2).replace(/-/g, '') + '-0040', vehicle: 'BULK-ACSL-07', driver: 'Nurul Islam', mobile: '01815-998877', party: 'Anwar Cement Sheet Ltd.', purpose: 'Bulk loading', entry: at(8, 40), stage: 'Loading', tare: 12.1, gross: null, cls: 'Own Vehicle', delivery: 'Bulk', so: ['ACL/2026/24318'], ghat: 'Bulk Loading Bay', bags: 0, bulkMT: 30, ls: 'ACL-LS-26-0388', dn: null },
     { id: 'ACL-TKN-3', token: 'ACL-TKN-' + dayISO(0).slice(2).replace(/-/g, '') + '-0038', vehicle: 'DM-SHA-14-7781', driver: 'Mizan', mobile: '01716-112233', party: 'Depot-05 Cumilla', purpose: 'Cement loading', entry: at(7, 55), stage: 'Gate-out', tare: 8.05, gross: 28.31, cls: 'Party Vehicle / Party Troller', delivery: 'Bag', so: ['ACL/2026/24322'], ghat: 'Main Loading Point', bags: 400, burst: 2, ls: 'ACL-LS-26-0387', dn: 'ACL/26/067730', gateOut: at(9, 5) },
   ];
+  c.trips.push({ id: 'ACL-TKN-4', token: 'ACL-TKN-' + dayISO(0).slice(2).replace(/-/g, '') + '-0042', vehicle: 'DM-TA-15-3310', driver: 'Rubel', mobile: '01719-554433', party: 'Meghna Transport Agency', purpose: 'Raw material delivery', direction: 'In', entry: at(10, 5), stage: 'Gross weighed', gross: 31.62, grossAt: at(10, 12), tare: null, cls: 'Hire Vehicle', delivery: 'Bulk', so: [], ghat: '', bags: 0, nf: [], fgLines: [], weighReason: 'Weighbridge indicator' });
+  c.tickets = [{ no: 'ACL-WB-5001', at: at(10, 12), trip: 'ACL-TKN-4', token: 'ACL-TKN-' + dayISO(0).slice(2).replace(/-/g, '') + '-0042', vehicle: 'DM-TA-15-3310', kind: 'gross', weight: 31.62, net: null, mode: 'Weighbridge indicator', by: 'Gate Desk ACL' }];
   // Store chain samples
   c.requisitions = [
     { no: 'ACL-REQ-26-0412', dept: 'Mechanical', by: 'AGM Mechanical', date: dayISO(-12), lines: [{ item: '41020', qty: 4 }], status: 'Indented' },
-    { no: 'ACL-REQ-26-0419', dept: 'Electrical', by: 'Electrical In-charge', date: dayISO(-2), lines: [{ item: '52310', qty: 60 }], status: 'Open' },
+    { no: 'ACL-REQ-26-0419', dept: 'Electrical', by: 'Electrical In-charge', date: dayISO(-2), lines: [{ item: '52310', qty: 60 }], status: 'Pending approval' },
+    { no: 'ACL-REQ-26-0421', dept: 'Distribution', by: 'Distribution In-charge', date: dayISO(-1), lines: [{ item: '6459', qty: 20000 }], status: 'Approved' },
   ];
   c.indents = [{ no: 'ACL-IND-26-0388', req: 'ACL-REQ-26-0412', date: dayISO(-11), lines: [{ item: '41020', qty: 4 }], status: 'Approved', approvals: [{ by: 'SCM signatory', status: 'Approved', date: dayISO(-6), remarks: 'Urgent — mill spare' }] }];
   c.workOrders = [{ no: '26/701', indent: 'ACL-IND-26-0388', supplier: 'H.Mill Machineries', date: dayISO(-4), lines: [{ item: '41020', qty: 4, received: 0 }], status: 'Open' }];
@@ -206,6 +209,8 @@ function seedACL() {
     { id: 'AP-1', type: 'QC deviation', ref: 'LC-296026020701 / MV Al-Madina', title: 'Accept clinker lighter at C₃S 55.8% (min 57%)', raisedBy: 'R. Karim', raisedRole: 'Lab & QC Manager', date: at(7, 30), steps: [{ role: 'Lab & QC Manager', status: 'Approved', by: 'R. Karim (self-raised → not allowed)' }], chain: ['Plant Head'], status: 'Pending' },
   ];
   c.approvals[0].steps = [];
+  c.approvals.unshift({ id: 'AP-2', type: 'Requisition', ref: 'ACL-REQ-26-0419', title: 'Electrical: ID Fan Motor Winding Wire 1.6 mm — 60 KG', raisedBy: 'Electrical In-charge', raisedRole: 'Department', date: at(10, 15, -2), steps: [], chain: ['Plant Head'], status: 'Pending', onApprove: { kind: 'req', no: 'ACL-REQ-26-0419' } });
+  c.parties = ['Rahman Traders', 'Mollah Enterprise', 'Anwar Cement Sheet Ltd.', 'Depot-05 Cumilla', 'Shapla Builders', 'H.Mill Machineries', 'Meghna Transport Agency'];
   return c;
 }
 
@@ -302,7 +307,10 @@ function seedAIL() {
     { id: 'MP1', machine: 'RM-1', date: dayISO(-1), planned: 22, idle: 1.5, idleUnit: 'Hours', downtime: 2, actual: 760, good: 742 },
     { id: 'MP2', machine: 'FUR-20-A', date: dayISO(-1), planned: 24, idle: 0, idleUnit: 'Hours', downtime: 1, actual: 162, good: 158 },
   ];
-  c.requisitions = [{ no: 'AIL-REQ-26-0210', dept: 'Melting (SMS)', by: 'SMS In-charge', date: dayISO(-3), lines: [{ item: '5402', qty: 600 }], status: 'Open' }];
+  c.requisitions = [{ no: 'AIL-REQ-26-0210', dept: 'Melting (SMS)', by: 'SMS In-charge', date: dayISO(-3), lines: [{ item: '5402', qty: 600 }], status: 'Pending approval' }];
+  c.approvals = [{ id: 'AP-1', type: 'Requisition', ref: 'AIL-REQ-26-0210', title: 'Melting (SMS): Fire Bricks (Standard) — 600 pcs', raisedBy: 'SMS In-charge', raisedRole: 'Department', date: at(11, 0, -3), steps: [], chain: ['Plant Head'], status: 'Pending', onApprove: { kind: 'req', no: 'AIL-REQ-26-0210' } }];
+  c.parties = ['Bashundhara Builders', 'Metro Scrap Traders', 'Gazipur Transport Line', 'Banglamark Corporation'];
+  c.dailyTargetMT = 80;
   return c;
 }
 

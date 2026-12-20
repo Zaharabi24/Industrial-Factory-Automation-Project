@@ -6,7 +6,7 @@ import { Page, Card, Btn, Badge, Modal, Field, Inp, Sel, attempt, Tabs, num } fr
 export default function Store({ code, canEdit, role: r }: any) {
   const db = useDB();
   const c = db.companies[code];
-  const tabs = ['Stock & safety stock', 'Requisitions', 'Indents & SCM approval', 'Work orders & GRN', 'Quality certificates', 'LC shipments', 'Stock Out (SRIN)', ...(code === 'AIL' ? ['Non-Ferrous items'] : []), 'Stock ledger'];
+  const tabs = ['Stock & safety stock', 'Requisitions', 'Indents & SCM approval', 'Work orders & GRN', 'Quality certificates', 'LC shipments', 'Stock Out (SRIN)', 'Physical count', ...(code === 'AIL' ? ['Non-Ferrous items'] : []), 'Stock ledger'];
   const [tab, setTab] = useState(canEdit ? tabs[0] : 'Requisitions');
   const [m, setM] = useState<any>(null);
   return (
@@ -21,6 +21,7 @@ export default function Store({ code, canEdit, role: r }: any) {
       {tab === 'LC shipments' && <LCTab c={c} canEdit={canEdit} setM={setM} />}
       {tab === 'Stock Out (SRIN)' && <SrinTab c={c} canEdit={canEdit} setM={setM} code={code} />}
       {tab === 'Non-Ferrous items' && <NFTab c={c} canEdit={canEdit} setM={setM} />}
+      {tab === 'Physical count' && <CountTab c={c} canEdit={canEdit} setM={setM} />}
       {tab === 'Stock ledger' && <Ledger c={c} />}
       {m}
     </Page>
@@ -62,7 +63,7 @@ function ReqTab({ c, canEdit, setM, r }: any) {
     <Card title="Material requisitions" right={<Btn onClick={() => setM(<ReqForm c={c} onClose={() => setM(null)} />)}>+ New requisition</Btn>}>
       <table className="t"><thead><tr><th>Requisition no.</th><th>Date</th><th>Department</th><th>Requested by</th><th>Items</th><th>Status</th><th /></tr></thead>
         <tbody>{c.requisitions.map((q: any) => <tr key={q.no}><td>{q.no}</td><td>{dmy(q.date)}</td><td>{q.dept}</td><td>{q.by}</td><td>{q.lines.map((l: any) => <div key={l.item}>{itemOf(c, l.item).name} — {l.qty} {itemOf(c, l.item).uom}</div>)}</td><td><Badge>{q.status}</Badge></td>
-          <td>{canEdit && q.status === 'Open' && <Btn className="btn p sm" onClick={() => setM(<IndentForm c={c} req={q} onClose={() => setM(null)} />)}>Create indent</Btn>}</td></tr>)}</tbody></table>
+          <td className="actions-cell">{canEdit && (q.status === 'Approved' || q.status === 'Partly indented' || q.status === 'Partly issued') && <><Btn className="btn p sm" onClick={() => setM(<IndentForm c={c} req={q} onClose={() => setM(null)} />)}>Create indent</Btn><Btn className="btn s sm" onClick={() => setM(<SrinForm c={c} req={q} onClose={() => setM(null)} />)}>Issue from stock</Btn></>}{q.status === 'Pending approval' && <span className="chip">Awaiting Plant Head</span>}</td></tr>)}</tbody></table>
     </Card>
   );
 }
@@ -95,9 +96,11 @@ function ReqForm({ c, onClose }: any) {
   const save = () => attempt(() => act('Requisition created', (x) => {
     const ls = validLines(lines);
     const no = nextNo(x, CO(), 'REQ');
-    x.requisitions.unshift({ no, dept, by, date: todayISO(), lines: ls, status: 'Open' });
-    onClose(); return `Requisition ${no} (${dept}) with ${ls.length} line(s)`;
-  }), 'Requisition submitted to the Store.');
+    const self = role() === 'Plant Head';
+    x.requisitions.unshift({ no, dept, by, date: todayISO(), lines: ls, status: self ? 'Approved' : 'Pending approval' });
+    if (!self) raiseApproval(x, { type: 'Requisition', ref: no, title: `${dept}: ${ls.map((l: any) => `${itemOf(x, l.item).name} — ${l.qty} ${itemOf(x, l.item).uom}`).join('; ')}`, chain: ['Plant Head'], onApprove: { kind: 'req', no } });
+    onClose(); return `Requisition ${no} (${dept}) with ${ls.length} line(s)${self ? ' (approved by raiser authority)' : ' sent for approval'}`;
+  }), 'Requisition submitted for Plant Head approval.');
   return (
     <Modal title="Departmental requisition" onClose={onClose} wide>
       <div className="form">
@@ -206,7 +209,8 @@ function WOTab({ c, canEdit, setM }: any) {
   );
 }
 function GRNForm({ c, w, onClose }: any) {
-  const [f, setF] = useState<any>({ challan: '', remarks: '', lines: w.lines.map((l: any) => ({ item: l.item, received: '' })) });
+  const [f, setF] = useState<any>({ challan: '', remarks: '', trip: '', lines: w.lines.map((l: any) => ({ item: l.item, received: '' })) });
+  const inbound = c.trips.filter((t: any) => t.direction === 'In' && !t.receiptRef && t.stage !== 'Entry');
   const save = () => attempt(() => act('GRN created', (x) => {
     if (!f.challan.trim()) throw new Error('Supplier challan reference is required.');
     const wo = x.workOrders.find((y: any) => y.no === w.no);
@@ -220,7 +224,8 @@ function GRNForm({ c, w, onClose }: any) {
     ls.forEach((l: any, i: number) => (wo.lines[i].received += l.received));
     wo.status = wo.lines.every((l: any) => l.received >= l.qty) ? 'Closed' : 'Partly received';
     const no = nextNo(x, CO(), 'GRN');
-    x.grns.unshift({ no, wo: w.no, date: todayISO(), challan: f.challan, remarks: f.remarks, lines: ls.filter((l: any) => l.received > 0) });
+    x.grns.unshift({ no, wo: w.no, date: todayISO(), challan: f.challan, remarks: f.remarks, trip: f.trip || null, lines: ls.filter((l: any) => l.received > 0) });
+    if (f.trip) x.trips.find((t: any) => t.id === f.trip).receiptRef = no;
     const qc = nextNo(x, CO(), 'QC');
     x.qcerts.unshift({ no: qc, grn: no, lines: ls.filter((l: any) => l.received > 0), status: 'Pending', info: '' });
     raiseApproval(x, { type: 'Quality certificate', ref: qc, title: `Quality of GRN ${no} (${w.supplier})`, chain: ['Lab & QC Manager', 'Plant Head'], onApprove: { kind: 'qcert', no: qc } });
@@ -232,6 +237,7 @@ function GRNForm({ c, w, onClose }: any) {
         <Field label="Supplier challan / invoice ref." req><Inp value={f.challan} onChange={(e: any) => setF({ ...f, challan: e.target.value })} /></Field>
         <Field label="Receiving date"><Inp readOnly value={todayISO()} /></Field>
         <Field label="Receiving remarks"><Inp className="inp" value={f.remarks} onChange={(e: any) => setF({ ...f, remarks: e.target.value })} /></Field>
+        <Field label="Delivery vehicle (gate token)" hint="Links the receipt so the vehicle can leave"><Sel placeholder="— not linked —" options={inbound.map((t: any) => ({ value: t.id, label: `${t.vehicle} · ${t.token} · ${t.party}` }))} value={f.trip} onChange={(e: any) => setF({ ...f, trip: e.target.value })} /></Field>
       </div>
       <table className="t" style={{ marginTop: 10 }}><thead><tr><th>Item</th><th className="n">Ordered</th><th className="n">Balance</th><th>Actual received</th></tr></thead>
         <tbody>{f.lines.map((l: any, i: number) => <tr key={i}><td>{itemOf(c, l.item).name}</td><td className="n">{w.lines[i].qty}</td><td className="n">{w.lines[i].qty - w.lines[i].received}</td><td><Inp aria-label="Received" type="number" value={l.received} onChange={(e: any) => { const n = [...f.lines]; n[i] = { ...l, received: e.target.value }; setF({ ...f, lines: n }); }} /></td></tr>)}</tbody></table>
@@ -317,14 +323,17 @@ function DeliveryForm({ s, onClose }: any) {
   );
 }
 function VerifyForm({ s, d, c, onClose }: any) {
-  const [f, setF] = useState<any>({ received: '', weight: '', reason: '' });
+  const [f, setF] = useState<any>({ received: '', weight: '', reason: '', trip: '' });
   const qd = num(f.received) - d.expected, wd = num(f.weight) - d.expected;
+  const inbound = c.trips.filter((t: any) => t.direction === 'In' && t.tare != null && t.gross != null && !t.receiptRef);
+  const pickTrip = (id: string) => { const t = inbound.find((y: any) => y.id === id); setF({ ...f, trip: id, weight: t ? String(t.netMT) : f.weight, received: t && !f.received ? String(t.netMT) : f.received }); };
   const save = () => attempt(() => act('LC receipt verified', (x) => {
     const r = num(f.received), w = num(f.weight);
     if (!(r > 0) || !(w > 0)) throw new Error('Actual received quantity and measured weight are required.');
     if (Math.abs(w - d.expected) / d.expected > 0.005 && !f.reason.trim()) throw new Error('Weight difference exceeds 0.5% tolerance — a reason is required.');
     const sh = x.lcShipments.find((y: any) => y.ref === s.ref); const dl = sh.deliveries.find((y: any) => y.id === d.id);
-    Object.assign(dl, { received: r, weight: w, date: todayISO(), stocked: true, reason: f.reason });
+    Object.assign(dl, { received: r, weight: w, date: todayISO(), stocked: true, reason: f.reason, trip: f.trip || null });
+    if (f.trip) { const tr = x.trips.find((y: any) => y.id === f.trip); tr.receiptRef = `${s.ref} / ${d.lighter}`; }
     stockIn(x, sh.item, w, `${s.ref} / ${d.lighter} (verified weight)`);
     const tot = sh.deliveries.reduce((a: number, y: any) => a + (y.weight || 0), 0);
     sh.stage = tot >= sh.expectedMT * 0.995 ? 'Completed' : 'Unloading';
@@ -337,6 +346,7 @@ function VerifyForm({ s, d, c, onClose }: any) {
         <Field label="Expected quantity / weight (MT)"><Inp readOnly value={d.expected} /></Field>
         <Field label="Actual received quantity (MT)" req hint={f.received ? `Quantity difference ${fmt(qd, 2)} MT` : ''}><Inp type="number" value={f.received} onChange={(e: any) => setF({ ...f, received: e.target.value })} /></Field>
         <Field label="Actual measured weight (MT)" req hint={f.weight ? `Weight difference ${fmt(wd, 2)} MT (${fmt((wd / d.expected) * 100, 2)}%)` : 'Σ weighbridge net weights'}><Inp type="number" value={f.weight} onChange={(e: any) => setF({ ...f, weight: e.target.value })} /></Field>
+        <Field label="Weighbridge ticket (inbound vehicle)" hint={inbound.length ? 'Fills the measured weight from the net weighment' : 'No unlinked inbound weighments'}><Sel placeholder="— not weighed on site —" options={inbound.map((t: any) => ({ value: t.id, label: `${t.vehicle} · ${t.token} · net ${fmt(t.netMT, 3)} t` }))} value={f.trip} onChange={(e: any) => pickTrip(e.target.value)} /></Field>
         <Field label="Difference reason"><Inp value={f.reason} onChange={(e: any) => setF({ ...f, reason: e.target.value })} /></Field>
       </div>
       <div className="actions"><Btn kind="s" onClick={onClose}>Cancel</Btn><Btn onClick={save}>Verify & Stock In</Btn></div>
@@ -354,24 +364,34 @@ function SrinTab({ c, canEdit, setM, code }: any) {
     </Card>
   );
 }
-function SrinForm({ c, onClose }: any) {
-  const [dept, setDept] = useState(c.departments[0]);
+function SrinForm({ c, onClose, req }: any) {
+  const approved = c.requisitions.filter((q: any) => q.status === 'Approved' || q.status === 'Partly issued');
+  const [reqNo, setReqNo] = useState(req?.no || '');
+  const fromReq = (no: string) => { const q = c.requisitions.find((y: any) => y.no === no); return q ? q.lines.map((l: any) => ({ item: l.item, qty: l.qty - (l.issued || 0), issued: '' })) : [{ item: '', qty: '', issued: '' }]; };
+  const [dept, setDept] = useState(req?.dept || c.departments[0]);
   const [section, setSection] = useState('');
   const [receiver, setReceiver] = useState('');
-  const [lines, setLines] = useState<any>([{ item: '', qty: '', issued: '' }]);
+  const [lines, setLines] = useState<any>(req ? fromReq(req.no) : [{ item: '', qty: '', issued: '' }]);
+  const chooseReq = (no: string) => { setReqNo(no); const q = c.requisitions.find((y: any) => y.no === no); if (q) { setDept(q.dept); setLines(fromReq(no)); } else setLines([{ item: '', qty: '', issued: '' }]); };
   const save = () => attempt(() => act('Stock Out (SRIN)', (x) => {
     const ls = lines.filter((l: any) => l.item).map((l: any) => { const req = num(l.qty), iss = num(l.issued === '' ? l.qty : l.issued); if (!(req > 0) || !(iss > 0)) throw new Error('Required and issued quantities must be greater than 0.'); if (iss > req) throw new Error('Issued quantity cannot exceed the required quantity.'); return { item: l.item, req, issued: iss, section, remarks: receiver }; });
     if (!ls.length) throw new Error('Add at least one item.');
     if (!receiver.trim()) throw new Error('Received by is required.');
     const no = String(20528 + x.srins.length);
-    ls.forEach((l: any) => stockOut(x, l.item, l.issued, `SRIN ${no}`));
-    x.srins.unshift({ no, dept, date: todayISO(), lines: ls, signoff: { prepared: user().name, authorized: 'Plant Head', issued: user().name, received: receiver, kardex: user().name } });
+    ls.forEach((l: any) => stockOut(x, l.item, l.issued, `SRIN ${no}${reqNo ? ` / ${reqNo}` : ''}`));
+    if (reqNo) {
+      const q = x.requisitions.find((y: any) => y.no === reqNo);
+      ls.forEach((l: any) => { const rl = q.lines.find((y: any) => y.item === l.item); if (!rl) throw new Error(`${itemOf(x, l.item).name} is not on requisition ${reqNo}.`); if ((rl.issued || 0) + l.issued > rl.qty) throw new Error(`Issue exceeds the requisition quantity for ${itemOf(x, l.item).name}.`); rl.issued = (rl.issued || 0) + l.issued; });
+      q.status = q.lines.every((y: any) => (y.issued || 0) >= y.qty) ? 'Issued' : 'Partly issued';
+    }
+    x.srins.unshift({ no, dept, req: reqNo || null, date: todayISO(), lines: ls, signoff: { prepared: user().name, authorized: reqNo ? 'Plant Head (requisition)' : 'Plant Head', issued: user().name, received: receiver, kardex: user().name } });
     onClose(); return `SRIN ${no} issued to ${dept} (${ls.length} line(s))`;
   }), 'Materials issued. Stock reduced and Kardex balance updated.');
   return (
     <Modal title="Store Requisition and Issue Note" onClose={onClose} wide>
       <div className="form">
-        <Field label="Department" req><Sel options={c.departments} value={dept} onChange={(e: any) => setDept(e.target.value)} /></Field>
+        <Field label="Against requisition" hint="Approved requisitions only; quantities default to the open balance"><Sel placeholder="— direct issue —" options={approved.map((q: any) => ({ value: q.no, label: `${q.no} · ${q.dept}` }))} value={reqNo} onChange={(e: any) => chooseReq(e.target.value)} /></Field>
+        <Field label="Department" req><Sel options={c.departments} value={dept} onChange={(e: any) => setDept(e.target.value)} disabled={!!reqNo} /></Field>
         <Field label="User section"><Inp value={section} onChange={(e: any) => setSection(e.target.value)} /></Field>
         <Field label="Received by" req><Inp value={receiver} onChange={(e: any) => setReceiver(e.target.value)} /></Field>
         <Field label="Issue date"><Inp readOnly value={todayISO()} /></Field>
@@ -454,5 +474,45 @@ function Ledger({ c }: any) {
       <table className="t"><thead><tr><th>Date</th><th>Type</th><th>Item</th><th className="n">Quantity</th><th>UOM</th><th>Source document</th></tr></thead>
         <tbody>{rows.map((m: any) => <tr key={m.id}><td>{dmy(m.date)}</td><td><Badge>{m.type}</Badge></td><td>{itemOf(c, m.item).name}</td><td className="n">{fmt(m.qty, 2)}</td><td>{itemOf(c, m.item).uom}</td><td>{m.ref}</td></tr>)}</tbody></table>
     </Card>
+  );
+}
+
+// ---------------- physical count ----------------
+const COUNT_REASONS = ['Moisture / measurement', 'Spillage', 'Damage / expiry', 'Counting / posting error', 'Unknown (investigate)'];
+function CountTab({ c, canEdit, setM }: any) {
+  return (
+    <Card title="Physical count and stock adjustment (variance requires Plant Head approval)" right={canEdit && <Btn onClick={() => setM(<CountForm c={c} onClose={() => setM(null)} />)}>+ Record physical count</Btn>}>
+      <table className="t"><thead><tr><th>Count</th><th>Date</th><th>Item</th><th className="n">Book</th><th className="n">Counted</th><th className="n">Variance</th><th>Reason</th><th>Method / remarks</th><th>Status</th></tr></thead>
+        <tbody>{(c.counts || []).map((k: any) => <tr key={k.id}><td>{k.id}</td><td>{dmy(k.date)}</td><td>{itemOf(c, k.item).name}</td><td className="n">{fmt(k.book, 2)}</td><td className="n">{fmt(k.counted, 2)}</td><td className={`n ${k.variance < 0 ? 'bad' : ''}`}>{fmt(k.variance, 2)}</td><td>{k.reason}</td><td className="wrap">{k.method}{k.remarks ? ` — ${k.remarks}` : ''}</td><td><Badge>{k.status}</Badge></td></tr>)}</tbody></table>
+      {!(c.counts || []).length && <div className="empty">No physical counts recorded yet.</div>}
+    </Card>
+  );
+}
+function CountForm({ c, onClose }: any) {
+  const [f, setF] = useState<any>({ item: c.items[0].code, counted: '', reason: COUNT_REASONS[0], method: 'Survey / measurement', remarks: '' });
+  const book = stockOf(c, f.item);
+  const variance = f.counted === '' ? 0 : num(f.counted) - book;
+  const save = () => attempt(() => act('Physical count recorded', (x) => {
+    const cnt = num(f.counted);
+    if (!(cnt >= 0)) throw new Error('Counted quantity is required.');
+    if (x.counts.some((k: any) => k.item === f.item && k.status === 'Pending')) throw new Error('A count for this item is already awaiting approval.');
+    const id = `CNT-${String((x.counts || []).length + 1).padStart(3, '0')}`;
+    const v = Math.round((cnt - stockOf(x, f.item)) * 1000) / 1000;
+    x.counts.unshift({ id, date: todayISO(), item: f.item, book: stockOf(x, f.item), counted: cnt, variance: v, reason: f.reason, method: f.method, remarks: f.remarks, status: v === 0 ? 'Approved' : 'Pending' });
+    if (v !== 0) raiseApproval(x, { type: 'Stock adjustment', ref: id, title: `${itemOf(x, f.item).name}: book ${fmt(stockOf(x, f.item), 2)} → counted ${cnt} (${v > 0 ? '+' : ''}${v} ${itemOf(x, f.item).uom}) · ${f.reason}`, chain: ['Plant Head'], onApprove: { kind: 'stock-adjust', id } });
+    onClose(); return `Count ${id}: ${itemOf(x, f.item).name} variance ${v}`;
+  }), variance === 0 ? 'Count recorded — no variance.' : 'Count recorded; adjustment sent to the Plant Head.');
+  return (
+    <Modal title="Physical count" onClose={onClose}>
+      <div className="form">
+        <Field label="Item" req><Sel options={c.items.map((i: any) => ({ value: i.code, label: `${i.code} · ${i.name}` }))} value={f.item} onChange={(e: any) => setF({ ...f, item: e.target.value })} /></Field>
+        <Field label="Book stock"><Inp readOnly value={`${fmt(book, 2)} ${itemOf(c, f.item).uom}`} /></Field>
+        <Field label={`Counted quantity (${itemOf(c, f.item).uom})`} req hint={f.counted !== '' ? `Variance ${variance > 0 ? '+' : ''}${fmt(variance, 2)}` : ''}><Inp type="number" value={f.counted} onChange={(e: any) => setF({ ...f, counted: e.target.value })} /></Field>
+        <Field label="Reason code" req><Sel options={COUNT_REASONS} value={f.reason} onChange={(e: any) => setF({ ...f, reason: e.target.value })} /></Field>
+        <Field label="Count method" req><Sel options={['Survey / measurement', 'Physical count', 'Silo level reading', 'Weighbridge re-weigh']} value={f.method} onChange={(e: any) => setF({ ...f, method: e.target.value })} /></Field>
+        <Field label="Remarks"><Inp value={f.remarks} onChange={(e: any) => setF({ ...f, remarks: e.target.value })} /></Field>
+      </div>
+      <div className="actions"><Btn kind="s" onClick={onClose}>Cancel</Btn><Btn onClick={save}>Save count</Btn></div>
+    </Modal>
   );
 }
